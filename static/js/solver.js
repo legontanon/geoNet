@@ -1,0 +1,550 @@
+// Biased spanning tree generator, DSU uniqueness solver, difficulty scorer, and network evaluator.
+
+export function rotateMaskCCW(mask) {
+  return ((mask << 1) | (mask >> 2)) & 7;
+}
+
+export function rotateMaskCW(mask) {
+  return ((mask >> 1) | (mask << 2)) & 7;
+}
+
+export function generateBiasedTree(topo, dfsBias = 0.8, deg2Penalty = 0.7) {
+  const { N, M, faceEdges, edgeFaces } = topo;
+  const visited = new Uint8Array(N);
+  const deg = new Uint8Array(N);
+  const treeEdges = new Uint8Array(M);
+  const frontier = [];
+
+  const root = Math.floor(Math.random() * N);
+  visited[root] = 1;
+  frontier.push(root);
+
+  while (frontier.length > 0) {
+    const idx = Math.random() < dfsBias
+      ? frontier.length - 1
+      : Math.floor(Math.random() * frontier.length);
+    const u = frontier[idx];
+
+    const candEdges = [];
+    for (let k = 0; k < 3; k++) {
+      const e = faceEdges[u][k];
+      const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
+      if (!visited[v]) candEdges.push({ e, v });
+    }
+
+    if (candEdges.length === 0) {
+      frontier.splice(idx, 1);
+      continue;
+    }
+
+    if (deg[u] === 2 && frontier.length > 1 && Math.random() < deg2Penalty) {
+      continue;
+    }
+
+    const pick = candEdges[Math.floor(Math.random() * candEdges.length)];
+    visited[pick.v] = 1;
+    deg[u]++;
+    deg[pick.v]++;
+    treeEdges[pick.e] = 1;
+    frontier.push(pick.v);
+  }
+
+  return { treeEdges, deg };
+}
+
+function createSolverState(topo) {
+  const { N, M } = topo;
+  const parent = new Int32Array(N);
+  const compSize = new Int32Array(N);
+  for (let i = 0; i < N; i++) {
+    parent[i] = i;
+    compSize[i] = 1;
+  }
+  return {
+    edgeState: new Int8Array(M).fill(-1),
+    onCount: new Uint8Array(N),
+    offCount: new Uint8Array(N),
+    parent,
+    compSize,
+    unknownCount: M,
+    contradiction: false
+  };
+}
+
+function cloneSolverState(s) {
+  return {
+    edgeState: new Int8Array(s.edgeState),
+    onCount: new Uint8Array(s.onCount),
+    offCount: new Uint8Array(s.offCount),
+    parent: new Int32Array(s.parent),
+    compSize: new Int32Array(s.compSize),
+    unknownCount: s.unknownCount,
+    contradiction: s.contradiction
+  };
+}
+
+function dsuFind(parent, x) {
+  while (parent[x] !== x) {
+    parent[x] = parent[parent[x]];
+    x = parent[x];
+  }
+  return x;
+}
+
+function setSolverEdge(topo, s, e, val) {
+  const cur = s.edgeState[e];
+  if (cur === val) return false;
+  if (cur !== -1) {
+    s.contradiction = true;
+    return false;
+  }
+  const [u, v] = topo.edgeFaces[e];
+  if (val === 1) {
+    const ru = dsuFind(s.parent, u);
+    const rv = dsuFind(s.parent, v);
+    if (ru === rv) {
+      s.contradiction = true;
+      return false;
+    }
+    if (s.compSize[ru] < s.compSize[rv]) {
+      s.parent[ru] = rv;
+      s.compSize[rv] += s.compSize[ru];
+    } else {
+      s.parent[rv] = ru;
+      s.compSize[ru] += s.compSize[rv];
+    }
+    s.onCount[u]++;
+    s.onCount[v]++;
+  } else {
+    s.offCount[u]++;
+    s.offCount[v]++;
+  }
+  s.edgeState[e] = val;
+  s.unknownCount--;
+  return true;
+}
+
+function propagateSolver(topo, deg, s) {
+  const { N, M, faceEdges, edgeFaces } = topo;
+  const compOutCount = new Int32Array(N);
+  const compOutEdge = new Int32Array(N);
+  let passes = 0;
+
+  while (!s.contradiction) {
+    let changed = false;
+
+    for (let f = 0; f < N; f++) {
+      const on = s.onCount[f];
+      const off = s.offCount[f];
+      const d = deg[f];
+      if (on > d || 3 - off < d) {
+        s.contradiction = true;
+        return passes;
+      }
+      if (on + off < 3) {
+        if (on === d) {
+          for (let k = 0; k < 3; k++) {
+            const e = faceEdges[f][k];
+            if (s.edgeState[e] === -1) {
+              if (setSolverEdge(topo, s, e, 0)) changed = true;
+              if (s.contradiction) return passes;
+            }
+          }
+        } else if (3 - off === d) {
+          for (let k = 0; k < 3; k++) {
+            const e = faceEdges[f][k];
+            if (s.edgeState[e] === -1) {
+              if (setSolverEdge(topo, s, e, 1)) changed = true;
+              if (s.contradiction) return passes;
+            }
+          }
+        }
+      }
+    }
+
+    compOutCount.fill(0);
+    for (let e = 0; e < M; e++) {
+      if (s.edgeState[e] !== -1) continue;
+      const [u, v] = edgeFaces[e];
+      const ru = dsuFind(s.parent, u);
+      const rv = dsuFind(s.parent, v);
+      if (ru === rv) {
+        if (setSolverEdge(topo, s, e, 0)) changed = true;
+        if (s.contradiction) return passes;
+      } else {
+        compOutCount[ru]++;
+        compOutEdge[ru] = e;
+        compOutCount[rv]++;
+        compOutEdge[rv] = e;
+      }
+    }
+
+    for (let f = 0; f < N; f++) {
+      if (s.parent[f] === f && s.compSize[f] < N) {
+        const out = compOutCount[f];
+        if (out === 0) {
+          s.contradiction = true;
+          return passes;
+        }
+        if (out === 1) {
+          const e = compOutEdge[f];
+          if (s.edgeState[e] === -1) {
+            if (setSolverEdge(topo, s, e, 1)) changed = true;
+            if (s.contradiction) return passes;
+          }
+        }
+      }
+    }
+
+    if (changed) passes++;
+    else break;
+  }
+
+  return passes;
+}
+
+export function runSolver(topo, deg, useLookahead = true) {
+  const { N, M, faceEdges, edgeFaces } = topo;
+  const s = createSolverState(topo);
+
+  for (let f = 0; f < N; f++) {
+    if (deg[f] === 3) {
+      for (let k = 0; k < 3; k++) setSolverEdge(topo, s, faceEdges[f][k], 1);
+    }
+  }
+  for (let e = 0; e < M; e++) {
+    if (s.edgeState[e] !== -1) continue;
+    const [u, v] = edgeFaces[e];
+    if (deg[u] === 1 && deg[v] === 1) setSolverEdge(topo, s, e, 0);
+  }
+
+  let propPasses = propagateSolver(topo, deg, s);
+  const noLookaheadUnknowns = s.unknownCount;
+  let specPropPasses = 0;
+  let lookaheadRounds = 0;
+  let lookaheadChecks = 0;
+  let lookaheadDeductions = 0;
+
+  if (useLookahead && !s.contradiction && s.unknownCount > 0) {
+    while (!s.contradiction && s.unknownCount > 0) {
+      lookaheadRounds++;
+      let deduced = false;
+
+      for (let e = 0; e < M; e++) {
+        if (s.edgeState[e] !== -1) continue;
+        lookaheadChecks++;
+
+        const tryOn = cloneSolverState(s);
+        setSolverEdge(topo, tryOn, e, 1);
+        specPropPasses += propagateSolver(topo, deg, tryOn);
+        if (tryOn.contradiction) {
+          setSolverEdge(topo, s, e, 0);
+          propPasses += propagateSolver(topo, deg, s);
+          lookaheadDeductions++;
+          deduced = true;
+          break;
+        }
+
+        const tryOff = cloneSolverState(s);
+        setSolverEdge(topo, tryOff, e, 0);
+        specPropPasses += propagateSolver(topo, deg, tryOff);
+        if (tryOff.contradiction) {
+          setSolverEdge(topo, s, e, 1);
+          propPasses += propagateSolver(topo, deg, s);
+          lookaheadDeductions++;
+          deduced = true;
+          break;
+        }
+      }
+
+      if (!deduced) break;
+    }
+  }
+
+  return {
+    isUnique: !s.contradiction && s.unknownCount === 0,
+    unknownRemaining: s.unknownCount,
+    edgeState: s.edgeState,
+    no_lookahead_unknowns: noLookaheadUnknowns,
+    prop_passes: propPasses,
+    spec_prop_passes: specPropPasses,
+    lookahead_rounds: lookaheadRounds,
+    lookahead_checks: lookaheadChecks,
+    lookahead_deductions: lookaheadDeductions
+  };
+}
+
+export function scoreDifficulty(faces, edges, solver) {
+  const U = 25 * Math.min(1, solver.no_lookahead_unknowns / (0.50 * edges));
+  const P = 35 * Math.min(1, solver.prop_passes / (4.5 * Math.sqrt(faces)));
+  const L = 20 * Math.min(1, Math.log1p(solver.spec_prop_passes) / Math.log1p(5000))
+          + 20 * Math.min(1, Math.log1p(solver.lookahead_checks) / Math.log1p(1500));
+  const score = Math.round((U + P + L) * 10) / 10;
+  const tier = score < 30 ? 'Easy' : score < 55 ? 'Medium' : score < 75 ? 'Hard' : 'Brutal';
+  return { score, tier, components: { U: +U.toFixed(1), P: +P.toFixed(1), L: +L.toFixed(1) } };
+}
+
+function findTreePathEdges(topo, treeEdges, startFace, endFace) {
+  const { N, faceEdges, edgeFaces } = topo;
+  const prevFace = new Int32Array(N).fill(-1);
+  const prevEdge = new Int32Array(N).fill(-1);
+  const queue = [startFace];
+  prevFace[startFace] = startFace;
+  let head = 0;
+
+  while (head < queue.length) {
+    const u = queue[head++];
+    if (u === endFace) break;
+    for (let k = 0; k < 3; k++) {
+      const e = faceEdges[u][k];
+      if (!treeEdges[e]) continue;
+      const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
+      if (prevFace[v] === -1) {
+        prevFace[v] = u;
+        prevEdge[v] = e;
+        queue.push(v);
+      }
+    }
+  }
+
+  const path = [];
+  let cur = endFace;
+  while (cur !== startFace && prevEdge[cur] !== -1) {
+    path.push(prevEdge[cur]);
+    cur = prevFace[cur];
+  }
+  return path;
+}
+
+export function generateUniquePuzzle(topo, opts = {}) {
+  const t0 = performance.now();
+  const {
+    dfsBias = 0.8,
+    deg2Penalty = 0.7,
+    maxIter = 150,
+    mutateWorseProb = 0.1,
+    scrambleAwayProb = 0.85
+  } = opts;
+  const { N, M, faceEdges, edgeFaces } = topo;
+  const seed = '0x' + Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+
+  let { treeEdges, deg } = generateBiasedTree(topo, dfsBias, deg2Penalty);
+  let solverRes = runSolver(topo, deg, true);
+  let mutations = 0;
+
+  for (let iter = 0; iter < maxIter && !solverRes.isUnique; iter++) {
+    const unkNonTree = [];
+    for (let e = 0; e < M; e++) {
+      if (solverRes.edgeState[e] === -1 && !treeEdges[e]) unkNonTree.push(e);
+    }
+    if (unkNonTree.length === 0) break;
+
+    const eAdd = unkNonTree[Math.floor(Math.random() * unkNonTree.length)];
+    const [uAdd, vAdd] = edgeFaces[eAdd];
+    const cycleEdges = findTreePathEdges(topo, treeEdges, uAdd, vAdd);
+    if (cycleEdges.length === 0) continue;
+
+    const unkCycle = cycleEdges.filter(e => solverRes.edgeState[e] === -1);
+    const pool = unkCycle.length > 0 ? unkCycle : cycleEdges;
+    const eRem = pool[Math.floor(Math.random() * pool.length)];
+    const [uRem, vRem] = edgeFaces[eRem];
+
+    treeEdges[eAdd] = 1;
+    treeEdges[eRem] = 0;
+    deg[uAdd]++; deg[vAdd]++;
+    deg[uRem]--; deg[vRem]--;
+
+    const nextRes = runSolver(topo, deg, true);
+    if (nextRes.unknownRemaining <= solverRes.unknownRemaining || Math.random() < mutateWorseProb) {
+      solverRes = nextRes;
+      mutations++;
+    } else {
+      treeEdges[eAdd] = 0;
+      treeEdges[eRem] = 1;
+      deg[uAdd]--; deg[vAdd]--;
+      deg[uRem]++; deg[vRem]++;
+    }
+  }
+
+  const solvedMasks = new Uint8Array(N);
+  for (let f = 0; f < N; f++) {
+    let mask = 0;
+    for (let k = 0; k < 3; k++) {
+      if (treeEdges[faceEdges[f][k]]) mask |= (1 << k);
+    }
+    solvedMasks[f] = mask;
+  }
+
+  const peelDeg = new Uint8Array(deg);
+  let leaves = [];
+  let remaining = N;
+  for (let f = 0; f < N; f++) {
+    if (peelDeg[f] <= 1) leaves.push(f);
+  }
+  while (remaining > 2 && leaves.length > 0) {
+    const nextLeaves = [];
+    remaining -= leaves.length;
+    for (let i = 0; i < leaves.length; i++) {
+      const u = leaves[i];
+      for (let k = 0; k < 3; k++) {
+        const e = faceEdges[u][k];
+        if (!treeEdges[e]) continue;
+        const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
+        if (peelDeg[v] > 1) {
+          peelDeg[v]--;
+          if (peelDeg[v] === 1) nextLeaves.push(v);
+        }
+      }
+    }
+    leaves = nextLeaves;
+  }
+  const rootFace = leaves.length > 0 ? leaves[0] : 0;
+
+  const currentMasks = new Uint8Array(N);
+  for (let f = 0; f < N; f++) {
+    const sm = solvedMasks[f];
+    if (sm === 7 || sm === 0) currentMasks[f] = sm;
+    else if (Math.random() < scrambleAwayProb) {
+      currentMasks[f] = Math.random() < 0.5 ? rotateMaskCCW(sm) : rotateMaskCW(sm);
+    } else {
+      currentMasks[f] = sm;
+    }
+  }
+
+  const difficulty = scoreDifficulty(N, M, solverRes);
+  const genMs = Math.round(performance.now() - t0);
+  return {
+    seed,
+    genMs,
+    solvedMasks,
+    currentMasks,
+    rootFace,
+    isUnique: solverRes.isUnique,
+    unknownRemaining: solverRes.unknownRemaining,
+    mutations,
+    solver: solverRes,
+    difficulty
+  };
+}
+
+export function generatePuzzleForTier(topo, targetTier = 'Any') {
+  if (targetTier === 'Any') {
+    return { puzzle: generateUniquePuzzle(topo), matched: true, attempts: 1 };
+  }
+
+  const tierConfig = {
+    Easy:   { targetScore: 16, dfsBias: 0.55, deg2Penalty: 0.45 },
+    Medium: { targetScore: 42, dfsBias: 0.78, deg2Penalty: 0.68 },
+    Hard:   { targetScore: 65, dfsBias: 0.86, deg2Penalty: 0.78 },
+    Brutal: { targetScore: 86, dfsBias: 0.92, deg2Penalty: 0.86 }
+  };
+  const cfg = tierConfig[targetTier] || tierConfig.Medium;
+  const t0 = performance.now();
+  let bestPuzzle = null;
+  let bestDist = Infinity;
+  let attempts = 0;
+
+  while (attempts < 35 && (attempts === 0 || performance.now() - t0 < 400)) {
+    attempts++;
+    const puzzle = generateUniquePuzzle(topo, {
+      dfsBias: cfg.dfsBias,
+      deg2Penalty: cfg.deg2Penalty
+    });
+    if (puzzle.isUnique && puzzle.difficulty.tier === targetTier) {
+      return { puzzle, matched: true, attempts };
+    }
+    const dist = Math.abs(puzzle.difficulty.score - cfg.targetScore) + (puzzle.isUnique ? 0 : 100);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestPuzzle = puzzle;
+    }
+  }
+
+  return { puzzle: bestPuzzle, matched: false, attempts };
+}
+
+export function evaluateNetwork(topo, masks, rootFace) {
+  const { N, M, faceEdges, edgeFaces, edgeLocalIdx } = topo;
+  const activeEdge = new Uint8Array(M);
+  for (let e = 0; e < M; e++) {
+    const [fA, fB] = edgeFaces[e];
+    const [idxA, idxB] = edgeLocalIdx[e];
+    if (((masks[fA] >> idxA) & 1) && ((masks[fB] >> idxB) & 1)) {
+      activeEdge[e] = 1;
+    }
+  }
+
+  const powered = new Uint8Array(N);
+  const queue = [rootFace];
+  powered[rootFace] = 1;
+  let poweredCount = 1;
+  let head = 0;
+
+  while (head < queue.length) {
+    const u = queue[head++];
+    for (let k = 0; k < 3; k++) {
+      const e = faceEdges[u][k];
+      if (!activeEdge[e]) continue;
+      const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
+      if (!powered[v]) {
+        powered[v] = 1;
+        poweredCount++;
+        queue.push(v);
+      }
+    }
+  }
+
+  const disc = new Int32Array(N);
+  const low = new Int32Array(N);
+  const isBridge = new Uint8Array(M);
+  let timer = 0;
+
+  function dfsBridge(startNode) {
+    const stack = [[startNode, -1, 0]];
+    disc[startNode] = low[startNode] = ++timer;
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const u = frame[0];
+      const pEdge = frame[1];
+      const k = frame[2];
+
+      if (k < 3) {
+        frame[2] = k + 1;
+        const e = faceEdges[u][k];
+        if (!activeEdge[e] || e === pEdge) continue;
+        const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
+        if (disc[v] === 0) {
+          disc[v] = low[v] = ++timer;
+          stack.push([v, e, 0]);
+        } else if (disc[v] < low[u]) {
+          low[u] = disc[v];
+        }
+      } else {
+        stack.pop();
+        if (stack.length > 0) {
+          const parent = stack[stack.length - 1][0];
+          if (low[u] < low[parent]) low[parent] = low[u];
+          if (low[u] > disc[parent]) isBridge[pEdge] = 1;
+        }
+      }
+    }
+  }
+
+  for (let f = 0; f < N; f++) {
+    if (disc[f] === 0) dfsBridge(f);
+  }
+
+  const inLoopFace = new Uint8Array(N);
+  let loopEdgeCount = 0;
+  for (let e = 0; e < M; e++) {
+    if (activeEdge[e] && !isBridge[e]) {
+      loopEdgeCount++;
+      const [fA, fB] = edgeFaces[e];
+      inLoopFace[fA] = 1;
+      inLoopFace[fB] = 1;
+    }
+  }
+
+  return { powered, poweredCount, inLoopFace, loopEdgeCount };
+}

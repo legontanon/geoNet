@@ -1,0 +1,5 @@
+data/
+__pycache__/
+*.pyc
+setup_geodesic_net.py
+geodesic_net.zip
