@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT_DIR = Path(__file__).resolve().parent
 STATIC_DIR = ROOT_DIR / "static"
@@ -42,11 +43,14 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/api/health":
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/health":
             self._send_json(HTTPStatus.OK, {"ok": True, "file": str(self.data_file)})
             return
 
-        if self.path == "/api/telemetry/summary":
+        if path == "/api/telemetry/summary":
             solved = 0
             abandoned = 0
             total = 0
@@ -69,6 +73,65 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                 HTTPStatus.OK,
                 {"total": total, "solved": solved, "abandoned": abandoned},
             )
+            return
+
+        if path == "/api/telemetry/runs":
+            runs = []
+            if self.data_file.exists():
+                with WRITE_LOCK, self.data_file.open("r", encoding="utf-8") as f:
+                    for idx, line in enumerate(f):
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                            rec.pop("events", None)
+                            rec.pop("unlock_events", None)
+                            rec["_idx"] = idx
+                            runs.append(rec)
+                        except json.JSONDecodeError:
+                            pass
+            self._send_json(HTTPStatus.OK, {"runs": runs})
+            return
+
+        if path == "/api/telemetry/run":
+            qs = parse_qs(parsed.query)
+            target_id = (qs.get("id") or [None])[0]
+            if not target_id:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "missing_id"})
+                return
+            found = None
+            if self.data_file.exists():
+                with WRITE_LOCK, self.data_file.open("r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                            if rec.get("attempt_id") == target_id:
+                                found = rec
+                                break
+                        except json.JSONDecodeError:
+                            pass
+            if found is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+            else:
+                self._send_json(HTTPStatus.OK, found)
+            return
+
+        if path == "/api/telemetry/download":
+            if not self.data_file.exists():
+                body = b""
+            else:
+                with WRITE_LOCK:
+                    body = self.data_file.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{self.data_file.name}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         super().do_GET()
