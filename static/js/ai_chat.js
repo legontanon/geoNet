@@ -8,7 +8,8 @@ const CHATS_KEY = 'net3_ai_chats_v1';
 const MEMORY_KEY = 'net3_ai_level_memory_v1';
 
 export const DEFAULT_SYSTEM_PROMPT = `You are the Net3 Level Architect AI.
-A Net3 level is composed of 6 modular objects:
+A Net3 level is composed of 6 modular objects plus custom 3D meshes:
+0. mesh      (kind: "meshes" — format: "voxels" {voxels:[[x,y,z],...], style:"beveled"|"square", sub:1..3} OR "polygons" {vertices, faces} OR "obj" {obj})
 1. board     (meshId + source: seed | masks | edges)
 2. shakeup   (strategy: random_away | bfs_ring | exact_masks | none, preLockedFaces)
 3. theme     (colors hex map + materials: tileRoughness, pipeRoughness)
@@ -21,7 +22,7 @@ You can directly create, inspect, patch, and live-preview objects in the running
 \`\`\`net3-action
 {
   "op": "inspect_mesh | list_objects | get_object | put_object | patch_object | delete_object | get_schema | preview_level",
-  "kind": "levels | boards | shakeups | themes | dive_anims | end_anims | loggers",
+  "kind": "meshes | levels | boards | shakeups | themes | dive_anims | end_anims | loggers",
   "id": "object_id",
   "data": { }
 }
@@ -153,7 +154,9 @@ async function executeNet3Action(action) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
-    return await r.json();
+    const out = await r.json();
+    if (kind === 'meshes' && out.ok) window.dispatchEvent(new CustomEvent('net3:mesh-updated', { detail: { id } }));
+    return out;
   }
   if (op === 'patch_object') {
     const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
@@ -708,7 +711,7 @@ export function mountAiChat(opts = {}) {
         <div class="n3c-chips">
           <button class="n3c-chip" data-prompt="List all existing levels and themes in the object store.">List objects</button>
           <button class="n3c-chip" data-prompt="Inspect geo_180, then sculpt a Death Star mesh (meshes/ai_death_star) with a bowl superlaser dish on one pentagon cap and an equatorial trench, apply an imperial dark steel + green laser theme, and preview it live.">Build Death Star</button>
-          <button class="n3c-chip" data-prompt="Create a fast power_wave endAnim and dramatic_dive on a Tripod Bevel level, then preview it.">Tripod + Anims</button>
+          <button class="n3c-chip" data-prompt="Create a custom beveled voxel mesh of a small sci-fi rover (meshes/ai_rover), then create a level using it and preview it live.">Build Voxel Rover</button>
         </div>
       `;
       empty.querySelectorAll('.n3c-chip').forEach(btn => {
