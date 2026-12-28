@@ -1,0 +1,10 @@
+{
+  "id": "geo_180",
+  "board": "ds_sphere",
+  "shakeup": "ds_shake",
+  "theme": "ds_palette",
+  "diveAnim": "ds_dive",
+  "endAnim": "ds_end",
+  "logger": "ds_log",
+  "kind": "level"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "ds_dive",
+  "type": "zoom_spin",
+  "durationMs": 1400,
+  "startZoom": 3.2,
+  "endZoom": 1,
+  "spinRad": 2.4,
+  "kind": "diveAnim"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "ds_sphere",
+  "meshId": "geo_180",
+  "source": {
+    "type": "seed",
+    "seed": "deathstar",
+    "targetTier": "Medium"
+  },
+  "kind": "board"
+}

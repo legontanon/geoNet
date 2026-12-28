@@ -1,0 +1,15 @@
+{
+  "id": "ds_log",
+  "enabled": true,
+  "profile": "summary_only",
+  "captureEvents": [
+    "solve",
+    "dive",
+    "end"
+  ],
+  "tags": [
+    "deathstar",
+    "geo180"
+  ],
+  "kind": "logger"
+}

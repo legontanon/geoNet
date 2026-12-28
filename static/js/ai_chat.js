@@ -6,8 +6,7 @@ const CHATS_KEY = 'net3_ai_chats_v1';
 const MEMORY_KEY = 'net3_ai_level_memory_v1';
 
 export const DEFAULT_SYSTEM_PROMPT = `You are the Net3 Level Architect AI.
-A Net3 level is composed of 6 modular objects plus custom 3D meshes:
-0. mesh      (kind: "meshes" — format: "voxels" {voxels:[[x,y,z],...], style:"beveled"|"square", sub:1..3} OR "polygons" {vertices, faces} OR "obj" {obj})
+A Net3 level is composed of 6 modular objects:
 1. board     (meshId + source: seed | masks | edges)
 2. shakeup   (strategy: random_away | bfs_ring | exact_masks | none, preLockedFaces)
 3. theme     (colors hex map + materials: tileRoughness, pipeRoughness)
@@ -20,7 +19,7 @@ You can directly create, inspect, patch, and live-preview objects in the running
 \`\`\`net3-action
 {
   "op": "list_objects | get_object | put_object | patch_object | delete_object | get_schema | preview_level",
-  "kind": "meshes | levels | boards | shakeups | themes | dive_anims | end_anims | loggers",
+  "kind": "levels | boards | shakeups | themes | dive_anims | end_anims | loggers",
   "id": "object_id",
   "data": { }
 }
@@ -123,9 +122,7 @@ async function executeNet3Action(action) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
-    const out = await r.json();
-    if (kind === 'meshes' && out.ok) window.dispatchEvent(new CustomEvent('net3:mesh-updated', { detail: { id } }));
-    return out;
+    return await r.json();
   }
   if (op === 'patch_object') {
     const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
@@ -251,7 +248,14 @@ function injectStyles() {
       flex: 1; overflow-y: auto; padding: 12px;
       display: flex; flex-direction: column; gap: 10px;
       font-size: 12px; line-height: 1.45;
-      user-select: text; -webkit-user-select: text;
+    }
+    .n3c-msgs, .n3c-msgs *, .n3c-win input, .n3c-win textarea {
+      user-select: text !important;
+      -webkit-user-select: text !important;
+    }
+    .n3c-msgs button, .n3c-msgs button * {
+      user-select: none !important;
+      -webkit-user-select: none !important;
     }
     .n3c-empty {
       margin: auto; text-align: center; color: #94a3b8;
@@ -284,6 +288,12 @@ function injectStyles() {
       color: #7dd3fc; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: 600; cursor: pointer;
     }
     .n3c-action-btn:hover { background: rgba(56, 189, 248, 0.32); color: #fff; }
+    .n3c-copy-btn {
+      margin-left: auto;
+      background: rgba(30, 41, 59, 0.8); border: 1px solid rgba(148, 163, 184, 0.25);
+      color: #94a3b8; border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 600; cursor: pointer;
+    }
+    .n3c-copy-btn:hover { color: #f8fafc; border-color: rgba(56, 189, 248, 0.5); }
 
     /* Composer */
     .n3c-composer {
@@ -665,7 +675,7 @@ export function mountAiChat(opts = {}) {
         <div class="n3c-chips">
           <button class="n3c-chip" data-prompt="List all existing levels and themes in the object store.">List objects</button>
           <button class="n3c-chip" data-prompt="Create a dark synthwave theme and preview it on a Beveled Cube level.">Synthwave Cube</button>
-          <button class="n3c-chip" data-prompt="Create a custom beveled voxel mesh of a small sci-fi rover (meshes/ai_rover), then create a level using it and preview it live.">Build Voxel Rover</button>
+          <button class="n3c-chip" data-prompt="Create a fast power_wave endAnim and dramatic_dive on a Tripod Bevel level, then preview it.">Tripod + Anims</button>
         </div>
       `;
       empty.querySelectorAll('.n3c-chip').forEach(btn => {
@@ -683,26 +693,47 @@ export function mountAiChat(opts = {}) {
       div.className = `n3c-msg ${msg.role}`;
       div.innerHTML = formatMessageHtml(msg.content);
 
+      const bar = document.createElement('div');
+      bar.className = 'n3c-action-bar';
+
       if (msg.role === 'assistant') {
         const actions = extractActions(msg.content);
-        if (actions.length > 0) {
-          const bar = document.createElement('div');
-          bar.className = 'n3c-action-bar';
-          actions.forEach((act, idx) => {
-            const btn = document.createElement('button');
-            btn.className = 'n3c-action-btn';
-            btn.textContent = `▶ ${act.op}${act.id ? ` (${act.id})` : ''}`;
-            btn.addEventListener('click', async () => {
-              const res = await executeNet3Action(act);
-              chat.messages.push({ role: 'tool', content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
-              saveJson(CHATS_KEY, chatsByLevel);
-              render();
-            });
-            bar.appendChild(btn);
+        actions.forEach((act, idx) => {
+          const btn = document.createElement('button');
+          btn.className = 'n3c-action-btn';
+          btn.textContent = `▶ ${act.op}${act.id ? ` (${act.id})` : ''}`;
+          btn.addEventListener('click', async () => {
+            const res = await executeNet3Action(act);
+            chat.messages.push({ role: 'tool', content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
+            saveJson(CHATS_KEY, chatsByLevel);
+            render();
           });
-          div.appendChild(bar);
-        }
+          bar.appendChild(btn);
+        });
       }
+
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'n3c-copy-btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(msg.content);
+        } catch (_) {
+          const ta = document.createElement('textarea');
+          ta.value = msg.content;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        copyBtn.textContent = 'Copied ✓';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+      });
+      bar.appendChild(copyBtn);
+      div.appendChild(bar);
+
       elMsgs.appendChild(div);
     }
     elMsgs.scrollTop = elMsgs.scrollHeight;

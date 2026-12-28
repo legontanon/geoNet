@@ -1,0 +1,25 @@
+{
+  "id": "ds_palette",
+  "colors": {
+    "bg": "#05070a",
+    "innerCore": "#0b0e12",
+    "tileUnpowered": "#b9bec4",
+    "tilePowered": "#3dff8f",
+    "tileLocked": "#5a6169",
+    "tileHoverTint": "#e8f4ff",
+    "pipeUnpowered": "#878e96",
+    "pipePowered": "#3dff8f",
+    "pipeLoop": "#2a3038",
+    "coreUnpowered": "#1a1f26",
+    "corePowered": "#3dff8f",
+    "coreLoop": "#101418",
+    "lockDot": "#3dff8f",
+    "serverCore": "#0e1116",
+    "serverEmissive": "#3dff8f"
+  },
+  "materials": {
+    "tileRoughness": 0.62,
+    "pipeRoughness": 0.28
+  },
+  "kind": "theme"
+}

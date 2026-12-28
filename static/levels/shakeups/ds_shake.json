@@ -1,0 +1,10 @@
+{
+  "id": "ds_shake",
+  "strategy": "random_away",
+  "seed": "deathstar",
+  "scrambleProb": 0.9,
+  "minRing": 2,
+  "keepRootSolved": true,
+  "preLockedFaces": [],
+  "kind": "shakeup"
+}
