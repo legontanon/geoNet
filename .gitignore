@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 setup_geodesic_net.py
 geodesic_net.zip
+.net3_installed/

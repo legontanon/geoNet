@@ -20,6 +20,7 @@ const STUDIO_COLORS = {
   nodeHover: new THREE.Color(0x38bdf8),
   nodeSelected: new THREE.Color(0xfbbf24),
   linkIdle: new THREE.Color(0x475569),
+  linkHover: new THREE.Color(0x7dd3fc),
   linkPartial: new THREE.Color(0x38bdf8),
   linkSelected: new THREE.Color(0xf59e0b),
   polyIdle: new THREE.Color(0x1e293b),
@@ -45,6 +46,12 @@ const elPolyOpacity = document.getElementById('inp-poly-opacity');
 const elPolyOpacityVal = document.getElementById('val-poly-opacity');
 const elNodeScale = document.getElementById('inp-node-scale');
 const elNodeScaleVal = document.getElementById('val-node-scale');
+const elNsSelect = document.getElementById('ns-select');
+const elNsStatus = document.getElementById('ns-status');
+const elBtnNsUse = document.getElementById('btn-ns-use');
+const elBtnNsDelete = document.getElementById('btn-ns-delete');
+const elNsNameInput = document.getElementById('ns-name-input');
+const elNsModalInfo = document.getElementById('ns-modal-info');
 
 let toastTimer = null;
 function showToast(msg) {
@@ -69,18 +76,21 @@ const doc = {
   edges: [],    // Array<[u, v]> unique undirected edges
   vertAdj: [],  // Array<Set<number>> vertex adjacency
   faceTriToFace: [],
-  avgEdgeLen: 0.4
+  avgEdgeLen: 0.4,
+  namedSets: {} // Record<string, number[]> named node lists
 };
 
 const selectedNodes = new Set(); // vertex indices
 const undoStack = [];
 let hoveredNode = -1;
+let hoveredLink = -1;
 let hoveredFace = -1;
 
 // Display state
 let showNodes = true;
 let showLinks = true;
 let showPolys = true;
+let showOrigin = true;
 let polyOpacity = 0.30;
 let nodeScaleMult = 1.0;
 
@@ -89,6 +99,7 @@ let scene, camera, renderer, meshGroup, raycaster, pointerNDC;
 let nodeInstMesh = null;
 let linkInstMesh = null;
 let polyMesh = null;
+let originAxes = null;
 
 let renderScheduled = false;
 let isPointerDown = false;
@@ -141,6 +152,12 @@ function initThree() {
 
   meshGroup = new THREE.Group();
   scene.add(meshGroup);
+
+  // Origin gizmo: three little RGB axes (+X red, +Y green, +Z blue) in mesh space
+  originAxes = new THREE.AxesHelper(1.25);
+  originAxes.visible = showOrigin;
+  originAxes.renderOrder = 2;
+  meshGroup.add(originAxes);
 
   raycaster = new THREE.Raycaster();
   pointerNDC = new THREE.Vector2();
@@ -346,12 +363,14 @@ function updateAllTransformsAndColors() {
       }
       const uSel = selectedNodes.has(u);
       const vSel = selectedNodes.has(v);
-      const r = baseLinkR * (uSel && vSel ? 1.35 : 1.0);
+      const isHovLink = e === hoveredLink;
+      const r = baseLinkR * (isHovLink ? 1.55 : (uSel && vSel ? 1.35 : 1.0));
       _scale.set(r, Math.max(1e-5, len), r);
       _mat.compose(_pos, _quat, _scale);
       linkInstMesh.setMatrixAt(e, _mat);
 
-      if (uSel && vSel) _tmpCol.copy(STUDIO_COLORS.linkSelected);
+      if (isHovLink) _tmpCol.copy(STUDIO_COLORS.linkHover);
+      else if (uSel && vSel) _tmpCol.copy(STUDIO_COLORS.linkSelected);
       else if (uSel || vSel) _tmpCol.copy(STUDIO_COLORS.linkPartial);
       else _tmpCol.copy(STUDIO_COLORS.linkIdle);
       linkInstMesh.setColorAt(e, _tmpCol);
@@ -421,6 +440,103 @@ function updateSelectionHUD() {
       `Nodes: [${preview}${nSel > 12 ? ', …' : ''}]` +
       (fullFaces.length ? `\nFull polys: ${fullFaces.length}` : '');
   }
+  updateNamedSetStatus();
+}
+
+// --- NamedSet API (AddNamedSet, DeleteNamedSet, UseNamedSetAsSelection, isSubsetOf) ---
+function addNamedSet(name, nodes = selectedNodes) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    showToast('Enter a name for the NamedSet');
+    return false;
+  }
+  const V = doc.vertices.length;
+  const list = Array.from(new Set(Array.from(nodes).filter(i => Number.isInteger(i) && i >= 0 && i < V)))
+    .sort((a, b) => a - b);
+  doc.namedSets[cleanName] = list;
+  renderNamedSetsUI(cleanName);
+  markDirty();
+  showToast(`Saved NamedSet "${cleanName}" (${list.length} nodes)`);
+  return true;
+}
+
+function deleteNamedSet(name) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName || !Object.prototype.hasOwnProperty.call(doc.namedSets, cleanName)) {
+    return false;
+  }
+  delete doc.namedSets[cleanName];
+  renderNamedSetsUI();
+  markDirty();
+  showToast(`Deleted NamedSet "${cleanName}"`);
+  return true;
+}
+
+function useNamedSetAsSelection(name) {
+  const cleanName = String(name || '').trim();
+  const list = doc.namedSets[cleanName];
+  if (!Array.isArray(list)) {
+    showToast(`NamedSet "${cleanName}" not found`);
+    return false;
+  }
+  selectedNodes.clear();
+  for (const vi of list) {
+    if (vi >= 0 && vi < doc.vertices.length) selectedNodes.add(vi);
+  }
+  updateAllTransformsAndColors();
+  showToast(`Selected NamedSet "${cleanName}" (${selectedNodes.size} nodes)`);
+  return true;
+}
+
+function isSubsetOf(name, candidateNodes = selectedNodes) {
+  const list = doc.namedSets[String(name || '').trim()];
+  if (!Array.isArray(list)) return false;
+  const set = new Set(list);
+  for (const vi of candidateNodes) {
+    if (!set.has(vi)) return false;
+  }
+  return true;
+}
+
+function updateNamedSetStatus() {
+  const activeName = elNsSelect.value;
+  const hasActive = Boolean(activeName && Array.isArray(doc.namedSets[activeName]));
+  elBtnNsUse.disabled = !hasActive;
+  elBtnNsDelete.disabled = !hasActive;
+
+  if (!hasActive) {
+    const totalSets = Object.keys(doc.namedSets).length;
+    elNsStatus.textContent = totalSets === 0
+      ? 'Save selections as NamedSets for reuse & localized ops.'
+      : `${totalSets} NamedSet${totalSets === 1 ? '' : 's'} available.`;
+    return;
+  }
+  const setNodes = doc.namedSets[activeName];
+  const sub = isSubsetOf(activeName, selectedNodes);
+  elNsStatus.textContent =
+    `"${activeName}": ${setNodes.length} node${setNodes.length === 1 ? '' : 's'} · ` +
+    `isSubsetOf: ${sub ? 'true ✓' : 'false'}`;
+}
+
+function renderNamedSetsUI(selectName = null) {
+  const prev = selectName !== null ? selectName : elNsSelect.value;
+  const names = Object.keys(doc.namedSets).sort();
+  elNsSelect.innerHTML = '';
+  if (names.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '— No NamedSets —';
+    elNsSelect.appendChild(opt);
+  } else {
+    for (const name of names) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = `${name} (${doc.namedSets[name].length} nodes)`;
+      elNsSelect.appendChild(opt);
+    }
+    elNsSelect.value = names.includes(prev) ? prev : names[0];
+  }
+  updateNamedSetStatus();
 }
 
 function syncDocHeader() {
@@ -458,24 +574,35 @@ function undo() {
 }
 
 // --- Load Topology into Editable Document ---
-function loadFromTopology(topo, { id, title, isSavedOnServer = false }) {
+function loadFromTopology(topo, { id, title, isSavedOnServer = false, namedSets = null }) {
   doc.id = sanitizeId(id) || 'untitled_mesh';
   doc.title = title || doc.id;
   doc.isSavedOnServer = isSavedOnServer;
   doc.dirty = !isSavedOnServer;
   doc.vertices = topo.vertices.map(v => v.clone());
   doc.faces = topo.faces.map(fv => fv.slice());
+  doc.namedSets = {};
+  if (namedSets && typeof namedSets === 'object') {
+    const V = doc.vertices.length;
+    for (const [k, arr] of Object.entries(namedSets)) {
+      if (Array.isArray(arr)) {
+        doc.namedSets[k] = Array.from(new Set(arr.filter(i => Number.isInteger(i) && i >= 0 && i < V))).sort((a, b) => a - b);
+      }
+    }
+  }
   selectedNodes.clear();
   undoStack.length = 0;
   hoveredNode = -1;
+  hoveredLink = -1;
   hoveredFace = -1;
   rebuildVisuals();
+  renderNamedSetsUI();
   syncDocHeader();
   if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
 }
 
 function exportDocumentSpec() {
-  return {
+  const spec = {
     id: sanitizeId(elInpId.value) || doc.id,
     kind: 'mesh',
     title: elInpTitle.value.trim() || doc.title || doc.id,
@@ -483,6 +610,10 @@ function exportDocumentSpec() {
     vertices: doc.vertices.map(v => [+v.x.toFixed(5), +v.y.toFixed(5), +v.z.toFixed(5)]),
     faces: doc.faces.map(fv => fv.slice())
   };
+  if (Object.keys(doc.namedSets).length > 0) {
+    spec.namedSets = JSON.parse(JSON.stringify(doc.namedSets));
+  }
+  return spec;
 }
 
 // --- Server File Operations (Open, New, New from Existing, Save, Save As) ---
@@ -493,7 +624,12 @@ async function openMeshById(id) {
     const spec = await resp.json();
     registerCustomMesh(spec);
     const topo = buildTopologyByPreset(spec.id);
-    loadFromTopology(topo, { id: spec.id, title: spec.title || spec.id, isSavedOnServer: true });
+    loadFromTopology(topo, {
+      id: spec.id,
+      title: spec.title || spec.id,
+      isSavedOnServer: true,
+      namedSets: spec.namedSets || null
+    });
     showToast(`Opened mesh: ${spec.id}`);
   } catch (err) {
     showToast(`Open failed: ${err.message}`);
@@ -548,7 +684,15 @@ function pickTarget(clientX, clientY) {
     }
   }
 
-  // 2) Otherwise pick polygon surface
+  // 2) Next prioritize edge link pipes
+  if (showLinks && linkInstMesh) {
+    const linkHits = raycaster.intersectObject(linkInstMesh, false);
+    if (linkHits.length > 0 && linkHits[0].instanceId !== undefined && linkHits[0].instanceId < doc.edges.length) {
+      return { type: 'link', id: linkHits[0].instanceId };
+    }
+  }
+
+  // 3) Otherwise pick polygon surface
   if (showPolys && polyMesh) {
     const polyHits = raycaster.intersectObject(polyMesh, false);
     if (polyHits.length > 0) {
@@ -563,14 +707,21 @@ function pickTarget(clientX, clientY) {
 
 function setHover(target) {
   const nextNode = target.type === 'node' ? target.id : -1;
+  const nextLink = target.type === 'link' ? target.id : -1;
   const nextFace = target.type === 'face' ? target.id : -1;
-  if (nextNode === hoveredNode && nextFace === hoveredFace) return;
+  if (nextNode === hoveredNode && nextLink === hoveredLink && nextFace === hoveredFace) return;
   hoveredNode = nextNode;
+  hoveredLink = nextLink;
   hoveredFace = nextFace;
 
   if (hoveredNode !== -1) {
     const v = doc.vertices[hoveredNode];
     elHoverReadout.textContent = `Node #${hoveredNode} (${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}) ${selectedNodes.has(hoveredNode) ? '[Selected]' : ''}`;
+    elHoverReadout.classList.remove('hidden');
+    container.classList.add('hover-tile');
+  } else if (hoveredLink !== -1) {
+    const [u, v] = doc.edges[hoveredLink];
+    elHoverReadout.textContent = `Link #${hoveredLink} (nodes ${u} ↔ ${v}) — click to invert both`;
     elHoverReadout.classList.remove('hidden');
     container.classList.add('hover-tile');
   } else if (hoveredFace !== -1) {
@@ -589,6 +740,13 @@ function handleViewportClick(target) {
   if (target.type === 'node') {
     if (selectedNodes.has(target.id)) selectedNodes.delete(target.id);
     else selectedNodes.add(target.id);
+    updateAllTransformsAndColors();
+  } else if (target.type === 'link') {
+    const edge = doc.edges[target.id];
+    if (!edge) return;
+    const [u, v] = edge;
+    if (selectedNodes.has(u)) selectedNodes.delete(u); else selectedNodes.add(u);
+    if (selectedNodes.has(v)) selectedNodes.delete(v); else selectedNodes.add(v);
     updateAllTransformsAndColors();
   } else if (target.type === 'face') {
     const fv = doc.faces[target.id];
@@ -926,6 +1084,7 @@ elInpTitle.addEventListener('input', () => { doc.title = elInpTitle.value; markD
 const btnTogNodes = document.getElementById('tog-nodes');
 const btnTogLinks = document.getElementById('tog-links');
 const btnTogPolys = document.getElementById('tog-polys');
+const btnTogOrigin = document.getElementById('tog-origin');
 
 btnTogNodes.addEventListener('click', () => {
   showNodes = !showNodes;
@@ -944,6 +1103,43 @@ btnTogPolys.addEventListener('click', () => {
   btnTogPolys.classList.toggle('active', showPolys);
   if (polyMesh) polyMesh.visible = showPolys;
   requestRender();
+});
+btnTogOrigin.addEventListener('click', () => {
+  showOrigin = !showOrigin;
+  btnTogOrigin.classList.toggle('active', showOrigin);
+  if (originAxes) originAxes.visible = showOrigin;
+  requestRender();
+});
+
+// NamedSet controls
+document.getElementById('btn-ns-add').addEventListener('click', () => {
+  elNsModalInfo.textContent = `Save current selection (${selectedNodes.size} node${selectedNodes.size === 1 ? '' : 's'}) as a NamedSet.`;
+  elNsNameInput.value = '';
+  openModal('modal-named-set');
+  elNsNameInput.focus();
+});
+
+document.getElementById('btn-ns-confirm').addEventListener('click', () => {
+  if (addNamedSet(elNsNameInput.value, selectedNodes)) {
+    closeModal('modal-named-set');
+  }
+});
+
+elNsNameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (addNamedSet(elNsNameInput.value, selectedNodes)) {
+      closeModal('modal-named-set');
+    }
+  }
+});
+
+elNsSelect.addEventListener('change', () => updateNamedSetStatus());
+elBtnNsUse.addEventListener('click', () => {
+  if (elNsSelect.value) useNamedSetAsSelection(elNsSelect.value);
+});
+elBtnNsDelete.addEventListener('click', () => {
+  if (elNsSelect.value) deleteNamedSet(elNsSelect.value);
 });
 
 elPolyOpacity.addEventListener('input', () => {
@@ -1053,8 +1249,17 @@ function buildAiStudioContext() {
       selectedNodesSample: selNodeDetails,
       fullySelectedFaceIds: fullFaces.slice(0, 120)
     },
+    namedSets: Object.fromEntries(
+      Object.entries(doc.namedSets).map(([name, nodes]) => [
+        name,
+        { count: nodes.length, nodes: nodes.slice(0, 120), selectionIsSubset: isSubsetOf(name, selectedNodes) }
+      ])
+    ),
     meshStudioActions: [
       '{"op":"select_nodes","mode":"set|add|remove|clear|grow","nodes":[0,1,2]}',
+      '{"op":"add_named_set","name":"my_set","nodes":[0,1,2]}',
+      '{"op":"delete_named_set","name":"my_set"}',
+      '{"op":"use_named_set","name":"my_set"}',
       '{"op":"displace_selected","along":"radial|normal|x|y|z","amount":-0.25,"falloff":"flat|bowl|smooth"}',
       '{"op":"set_vertices","updates":[{"id":0,"pos":[x,y,z]}]}',
       '{"op":"replace_mesh","vertices":[[x,y,z],...],"faces":[[i0,i1,i2],...]}',
@@ -1066,6 +1271,22 @@ function buildAiStudioContext() {
 
 async function handleStudioAiAction(action) {
   const op = action.op;
+
+  if (op === 'add_named_set') {
+    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
+    const ok = addNamedSet(action.name, nodes);
+    return { ok, name: action.name, count: ok ? doc.namedSets[String(action.name).trim()].length : 0 };
+  }
+
+  if (op === 'delete_named_set') {
+    const ok = deleteNamedSet(action.name);
+    return { ok, deleted: action.name };
+  }
+
+  if (op === 'use_named_set') {
+    const ok = useNamedSetAsSelection(action.name);
+    return { ok, name: action.name, selectedNodeCount: selectedNodes.size };
+  }
 
   if (op === 'select_nodes') {
     const mode = action.mode || 'set';
@@ -1168,15 +1389,15 @@ async function handleStudioAiAction(action) {
 // Mount AI Architect Chat
 let aiChat = null;
 
-async function boot() {
-  initThree();
-
-  aiChat = mountAiChat({
-    startMinimized: false,
-    getLevelId: () => `mesh:${doc.id}`,
-    getContext: buildAiStudioContext,
-    executeCustomAction: handleStudioAiAction
-  });
+  // Expose NamedSet & selection helpers for console / future localized ops
+  window.meshStudio = {
+    addNamedSet,
+    deleteNamedSet,
+    useNamedSetAsSelection,
+    isSubsetOf,
+    getNamedSets: () => doc.namedSets,
+    getSelection: () => Array.from(selectedNodes)
+  };
 
   // Load mesh from ?mesh=<id> if provided, else start with a clean Icosahedron
   const params = new URLSearchParams(window.location.search);

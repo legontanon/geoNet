@@ -138,10 +138,11 @@
         <!-- Display Layers -->
         <div class="ms-card">
           <div class="ms-label">2. Display Layers</div>
-          <div class="grid grid-cols-3 gap-1.5">
-            <button id="tog-nodes" class="ms-btn active" title="Toggle vertex spheres">Nodes</button>
-            <button id="tog-links" class="ms-btn active" title="Toggle edge pipes">Links</button>
-            <button id="tog-polys" class="ms-btn active" title="Toggle translucent polygons">Polys</button>
+          <div class="grid grid-cols-4 gap-1">
+            <button id="tog-nodes" class="ms-btn active px-1" title="Toggle vertex spheres">Nodes</button>
+            <button id="tog-links" class="ms-btn active px-1" title="Toggle edge pipes">Links</button>
+            <button id="tog-polys" class="ms-btn active px-1" title="Toggle translucent polygons">Polys</button>
+            <button id="tog-origin" class="ms-btn active px-1" title="Show/hide RGB origin axes (X=R, Y=G, Z=B)">Origin</button>
           </div>
           <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>Poly Opacity</span>
@@ -173,6 +174,24 @@
           <button id="btn-sel-clear" class="ms-btn text-rose-300">Clear Selection (Esc)</button>
         </div>
 
+        <!-- NamedSets -->
+        <div class="ms-card">
+          <div class="flex items-center justify-between">
+            <span class="ms-label">3b. NamedSets</span>
+            <button id="btn-ns-add" class="ms-btn text-emerald-300 py-0.5 px-2 text-[10px]" title="Save current selection as a NamedSet">+ AddNamedSet</button>
+          </div>
+          <select id="ns-select" class="ms-input" title="UseNamedSetAsSelection menu">
+            <option value="">— No NamedSets —</option>
+          </select>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-ns-use" class="ms-btn text-sky-300" title="Load chosen NamedSet as current selection" disabled>Use as Selection</button>
+            <button id="btn-ns-delete" class="ms-btn text-rose-300" title="Delete chosen NamedSet" disabled>DeleteNamedSet</button>
+          </div>
+          <div id="ns-status" class="mono text-[10px] text-slate-400 leading-relaxed">
+            Save selections as NamedSets for reuse &amp; localized ops.
+          </div>
+        </div>
+
         <!-- Direct Sculpt Tools -->
         <div class="ms-card">
           <div class="ms-label">4. Sculpt Selected Nodes</div>
@@ -195,6 +214,7 @@
 
         <div class="mt-auto text-[10px] text-slate-500 leading-relaxed border-t border-slate-800/80 pt-2">
           <div><span class="kbd">Click Node</span> Toggle vertex</div>
+          <div><span class="kbd">Click Link</span> Invert both nodes</div>
           <div><span class="kbd">Click Poly</span> Add/remove face vertices</div>
           <div><span class="kbd">Drag</span> Orbit · <span class="kbd">Wheel</span> Zoom</div>
         </div>
@@ -287,6 +307,25 @@
       <div class="flex justify-end gap-2 pt-1">
         <button class="ms-btn" data-close="modal-save-as">Cancel</button>
         <button id="btn-saveas-confirm" class="ms-btn primary">Save Copy</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add NamedSet -->
+  <div id="modal-named-set" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">Add NamedSet</strong>
+        <button class="ms-btn" data-close="modal-named-set">✕</button>
+      </div>
+      <div id="ns-modal-info" class="text-[11px] text-slate-400">Save current selection as a NamedSet.</div>
+      <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+        <span>NamedSet Name</span>
+        <input id="ns-name-input" class="ms-input" placeholder="e.g. superlaser_dish" />
+      </label>
+      <div class="flex justify-end gap-2 pt-1">
+        <button class="ms-btn" data-close="modal-named-set">Cancel</button>
+        <button id="btn-ns-confirm" class="ms-btn primary">Save NamedSet</button>
       </div>
     </div>
   </div>
