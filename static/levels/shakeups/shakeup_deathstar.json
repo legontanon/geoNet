@@ -1,0 +1,10 @@
+{
+  "strategy": "random_away",
+  "seed": "trench_run",
+  "scrambleProb": 0.72,
+  "minRing": 2,
+  "keepRootSolved": true,
+  "preLockedFaces": [],
+  "id": "shakeup_deathstar",
+  "kind": "shakeup"
+}

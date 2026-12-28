@@ -1,0 +1,9 @@
+{
+  "meshId": "mesh_deathstar_dish",
+  "source": {
+    "seed": "d34th57ar",
+    "targetTier": "Hard"
+  },
+  "id": "board_deathstar_dish",
+  "kind": "board"
+}

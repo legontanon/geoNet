@@ -1,0 +1,27 @@
+{
+  "id": "imperial_steel",
+  "kind": "theme",
+  "colors": {
+    "bg": "#05070b",
+    "innerCore": "#020305",
+    "tileUnpowered": "#242933",
+    "tilePowered": "#323946",
+    "tileLocked": "#151921",
+    "tileHoverTint": "#1d3528",
+    "pipeUnpowered": "#525b6b",
+    "pipePowered": "#4ade80",
+    "pipeLoop": "#ef4444",
+    "coreUnpowered": "#141820",
+    "corePowered": "#dcfce7",
+    "coreLoop": "#ff2a5f",
+    "lockDot": "#f59e0b",
+    "serverCore": "#22c55e",
+    "serverEmissive": "#15803d",
+    "hexBtnIdle": "#64748b",
+    "hexBtnHover": "#4ade80"
+  },
+  "materials": {
+    "tileRoughness": 0.72,
+    "pipeRoughness": 0.28
+  }
+}

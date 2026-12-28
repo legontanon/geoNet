@@ -232,11 +232,23 @@ export function loadResolvedLevel(engine, spec, telemetry = null) {
   // 3. Theme
   engine.applyTheme(spec.theme || null);
 
-  // 1. Board (register custom mesh if attached)
+  // 1. Board (register custom mesh or inline mesh_edit if present)
   const board = spec.board || { meshId: 'geo_180', source: { type: 'seed' } };
   if (board.customMesh) registerCustomMesh(board.customMesh);
-  const meshId = board.meshId || 'geo_180';
   const src = board.source || { type: 'seed' };
+  let meshId = board.meshId || 'geo_180';
+  if (src.type === 'mesh_edit') {
+    const editId = board.id || `${src.baseMesh || 'geo_180'}_edited`;
+    registerCustomMesh({
+      id: editId,
+      kind: 'mesh',
+      title: spec.title || editId,
+      format: 'mesh_edit',
+      baseMesh: src.baseMesh || 'geo_180',
+      edits: src.edits || []
+    });
+    meshId = editId;
+  }
 
   if (src.type === 'masks' && Array.isArray(src.solvedMasks)) {
     engine.loadCustomTree({

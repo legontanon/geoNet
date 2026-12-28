@@ -1,0 +1,37 @@
+{
+  "baseMesh": "geo_80",
+  "edits": [
+    {
+      "op": "displace",
+      "select": {
+        "cap": "pentagon",
+        "nearestTo": [
+          0,
+          0,
+          1
+        ],
+        "radius": 2
+      },
+      "along": "radial",
+      "amount": -0.12,
+      "falloff": "smooth"
+    },
+    {
+      "op": "displace",
+      "select": {
+        "cap": "pentagon",
+        "nearestTo": [
+          0,
+          0,
+          1
+        ],
+        "radius": 1
+      },
+      "along": "radial",
+      "amount": -0.55,
+      "falloff": "bowl"
+    }
+  ],
+  "id": "mesh_deathstar_dish",
+  "kind": "mesh"
+}

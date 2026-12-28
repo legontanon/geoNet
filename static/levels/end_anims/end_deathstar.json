@@ -1,0 +1,10 @@
+{
+  "type": "power_wave",
+  "durationMs": 3200,
+  "waveSpeedMsPerRing": 110,
+  "zoomOutDelta": 0.6,
+  "crystalPulseScale": 1.35,
+  "overlayDelayMs": 400,
+  "id": "end_deathstar",
+  "kind": "endAnim"
+}

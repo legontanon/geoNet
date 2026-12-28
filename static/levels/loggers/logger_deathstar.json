@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "profile": "summary_only",
+  "captureEvents": [
+    "solve",
+    "complete"
+  ],
+  "tags": [
+    "deathstar",
+    "pentagon",
+    "dish",
+    "geo_80"
+  ],
+  "id": "logger_deathstar",
+  "kind": "logger"
+}

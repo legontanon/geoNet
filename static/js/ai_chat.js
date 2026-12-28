@@ -1,3 +1,5 @@
+import { buildTopologyByPreset, registerCustomMesh, introspectTopology } from './topology.js';
+
 // Net3 Local AI Architect — Floating, minimizable chat client with per-level threads,
 // settings (Model URL, System Message, Global & Level Memory), and live Net3 API actions.
 
@@ -18,7 +20,7 @@ You can directly create, inspect, patch, and live-preview objects in the running
 
 \`\`\`net3-action
 {
-  "op": "list_objects | get_object | put_object | patch_object | delete_object | get_schema | preview_level",
+  "op": "inspect_mesh | list_objects | get_object | put_object | patch_object | delete_object | get_schema | preview_level",
   "kind": "levels | boards | shakeups | themes | dive_anims | end_anims | loggers",
   "id": "object_id",
   "data": { }
@@ -26,6 +28,20 @@ You can directly create, inspect, patch, and live-preview objects in the running
 \`\`\`
 
 For preview_level, pass {"op":"preview_level","id":"<level_id>"} or {"op":"preview_level","data":{...inline level spec...}}.
+Mesh Introspection & Sculpting (Tiers 1-3):
+- Inspect any mesh: {"op":"inspect_mesh","meshId":"geo_180","query":{"cap":"pentagon","nearestTo":[0,0,1],"radius":1}}
+- Sculpt a mesh by saving a "meshes" object with "format":"mesh_edit":
+  {
+    "format": "mesh_edit",
+    "baseMesh": "geo_180",
+    "edits": [
+      {"op":"displace","select":{"cap":"pentagon","nearestTo":[0.35,0.55,0.75],"radius":1},"along":"radial","amount":-0.34,"falloff":"bowl"},
+      {"op":"displace","select":{"band":"equator","width":0.14},"along":"radial","amount":-0.09,"falloff":"flat"},
+      {"op":"flipNormals","select":{"faces":[0]}}
+    ]
+  }
+  Selectors: {faces:[...]}, {seedFace:42, radius:1, typeFilter:"triangle"}, {cap:"pentagon", nearestTo:[x,y,z], radius:1}, {type:"pentagon|triangle|quad", nearestTo:[x,y,z], radius:1}, {band:"equator", width:0.14}.
+  Falloffs: "bowl" (concave dish), "smooth", "linear", "flat".
 Always keep explanations concise and preview your changes so the user sees them live in 3D.`;
 
 const DEFAULT_SETTINGS = {
@@ -104,6 +120,21 @@ async function executeNet3Action(action) {
   const id = action.id;
   const data = action.data || action.payload || {};
 
+  if (op === 'inspect_mesh') {
+    const mid = action.meshId || id || 'geo_180';
+    try {
+      const r = await fetch(`/api/objects/meshes/${encodeURIComponent(mid)}`);
+      if (r.ok) {
+        const spec = await r.json();
+        if (spec && spec.format) registerCustomMesh(spec);
+      }
+    } catch (_) {}
+    const topo = buildTopologyByPreset(mid);
+    return introspectTopology(topo, {
+      query: action.query || null,
+      includeFaces: Boolean(action.includeFaces)
+    });
+  }
   if (op === 'get_schema') {
     const r = await fetch('/api/ai/schema');
     return await r.json();
@@ -136,7 +167,9 @@ async function executeNet3Action(action) {
     const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     });
-    return await r.json();
+    const out = await r.json();
+    if (kind === 'meshes' && out.ok) window.dispatchEvent(new CustomEvent('net3:mesh-deleted', { detail: { id } }));
+    return out;
   }
   if (op === 'preview_level') {
     const body = id ? { levelId: id } : { spec: data };
@@ -674,7 +707,7 @@ export function mountAiChat(opts = {}) {
         <div style="font-size:11px;max-width:270px;">Create or tweak boards, shakeups, themes, dive/end animations, and loggers for <span class="n3c-inline-code">${escapeHtml(activeLevelId)}</span>.</div>
         <div class="n3c-chips">
           <button class="n3c-chip" data-prompt="List all existing levels and themes in the object store.">List objects</button>
-          <button class="n3c-chip" data-prompt="Create a dark synthwave theme and preview it on a Beveled Cube level.">Synthwave Cube</button>
+          <button class="n3c-chip" data-prompt="Inspect geo_180, then sculpt a Death Star mesh (meshes/ai_death_star) with a bowl superlaser dish on one pentagon cap and an equatorial trench, apply an imperial dark steel + green laser theme, and preview it live.">Build Death Star</button>
           <button class="n3c-chip" data-prompt="Create a fast power_wave endAnim and dramatic_dive on a Tripod Bevel level, then preview it.">Tripod + Anims</button>
         </div>
       `;

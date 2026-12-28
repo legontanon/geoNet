@@ -350,6 +350,9 @@ export class Net3Engine {
           new THREE.Vector3().subVectors(verts[2], verts[0])
         )
         .normalize();
+      if (this.topo.faceOrientation && this.topo.faceOrientation[f] === -1) {
+        normal.negate();
+      }
       const tangentX = new THREE.Vector3().subVectors(verts[0], centroid).normalize();
       const tangentY = new THREE.Vector3().crossVectors(normal, tangentX).normalize();
 
@@ -488,7 +491,7 @@ export class Net3Engine {
 
     this.mergedTilesMesh = new THREE.Mesh(
       mergedGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: M.tileRoughness, metalness: M.tileMetalness })
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: M.tileRoughness, metalness: M.tileMetalness, side: (this.topo.faceOrientation && this.topo.faceOrientation.includes(-1)) ? THREE.DoubleSide : THREE.FrontSide })
     );
     this.sphereGroup.add(this.mergedTilesMesh);
 

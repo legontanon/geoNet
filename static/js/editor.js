@@ -2,6 +2,7 @@
 import { Net3Engine } from './engine.js';
 import { buildTopologyByPreset } from './topology.js';
 import { mountMeshEditor } from './mesh_editor.js';
+import { mountMeshesMenu } from './meshes_menu.js';
 import { loadResolvedLevel, connectLivePreview } from './level_runner.js';
 import { mountAiChat } from './ai_chat.js';
 
@@ -641,3 +642,53 @@ const meshEditor = mountMeshEditor({
 });
 const btnMeshEd = document.getElementById('btn-ed-mesh-editor');
 if (btnMeshEd) btnMeshEd.addEventListener('click', () => meshEditor.toggle());
+
+
+function syncCustomMeshesDropdown(meshList) {
+  let group = document.getElementById('ed-mesh-custom-group');
+  if (!group) {
+    group = document.createElement('optgroup');
+    group.id = 'ed-mesh-custom-group';
+    group.label = 'Custom Library';
+    elMesh.appendChild(group);
+  }
+  const prevVal = elMesh.value;
+  group.innerHTML = '';
+  for (const m of meshList) {
+    const opt = document.createElement('option');
+    opt.value = m.id;
+    opt.textContent = `${m.title || m.id} (${m.id})`;
+    group.appendChild(opt);
+  }
+  if (Array.from(elMesh.options).some(o => o.value === prevVal)) {
+    elMesh.value = prevVal;
+  }
+}
+
+const meshesMenu = mountMeshesMenu({
+  engine,
+  meshEditor: typeof meshEditor !== 'undefined' ? meshEditor : null,
+  onToast: showToast,
+  onLibraryChanged: syncCustomMeshesDropdown,
+  onSelectMesh: (spec) => {
+    if (Array.from(elMesh.options).some(o => o.value === spec.id)) {
+      elMesh.value = spec.id;
+    }
+    elTitle.value = spec.title || spec.id;
+  }
+});
+
+const btnMeshesMenu = document.getElementById('btn-ed-meshes-menu');
+if (btnMeshesMenu) btnMeshesMenu.addEventListener('click', () => meshesMenu.toggle());
+
+// Ensure selecting a custom mesh from the main dropdown retrieves it if not yet cached
+elMesh.addEventListener('change', async () => {
+  const val = elMesh.value;
+  const opt = elMesh.selectedOptions[0];
+  if (opt && opt.parentElement && opt.parentElement.id === 'ed-mesh-custom-group') {
+    try {
+      await meshesMenu.retrieveMeshById(val);
+      engine.loadLevel({ meshId: val, targetTier: elTier.value, seed: null });
+    } catch (_) {}
+  }
+}, true);

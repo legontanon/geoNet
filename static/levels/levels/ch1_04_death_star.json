@@ -1,0 +1,21 @@
+{
+  "id": "ch1_04_death_star",
+  "kind": "level",
+  "format": "net3_level_v2",
+  "title": "Battle Station \u00b7 Superlaser",
+  "board": {
+    "id": "death_star_board",
+    "kind": "board",
+    "meshId": "death_star_180",
+    "source": {
+      "type": "seed",
+      "seed": "0xdea757a4",
+      "targetTier": "Medium"
+    }
+  },
+  "shakeup": "standard_full",
+  "theme": "imperial_steel",
+  "diveAnim": "dramatic_dive",
+  "endAnim": "power_wave_spin",
+  "logger": "campaign_full"
+}

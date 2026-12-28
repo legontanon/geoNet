@@ -1,0 +1,10 @@
+{
+  "type": "zoom_spin",
+  "durationMs": 2600,
+  "startZoom": 3.2,
+  "endZoom": 1,
+  "spinRad": 4.71,
+  "previewSolvedMs": 900,
+  "id": "dive_deathstar",
+  "kind": "diveAnim"
+}

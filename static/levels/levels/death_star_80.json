@@ -1,0 +1,10 @@
+{
+  "board": "board_deathstar_dish",
+  "shakeup": "shakeup_deathstar",
+  "theme": "theme_deathstar",
+  "diveAnim": "dive_deathstar",
+  "endAnim": "end_deathstar",
+  "logger": "logger_deathstar",
+  "id": "death_star_80",
+  "kind": "level"
+}

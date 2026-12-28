@@ -623,6 +623,10 @@ export function buildTopologyFromCustomMesh(spec) {
       .filter(p => p.length >= 3);
     if (rawPolygons.length === 0) throw new Error('polygons mesh contains no valid faces');
     topo = buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e4 });
+  } else if (spec.format === 'mesh_edit') {
+    const baseId = spec.baseMesh || 'geo_180';
+    topo = buildTopologyByPreset(baseId);
+    applyMeshEdits(topo, spec.edits || []);
   } else {
     throw new Error(`Unsupported mesh format: ${spec.format}`);
   }
@@ -655,4 +659,358 @@ export function buildTopologyByPreset(presetId = 'geo_180') {
   topo.presetId = preset.id;
   topo.presetLabel = preset.label;
   return topo;
+}
+
+
+// =========================================================================
+// TIERS 1-4: MESH INTROSPECTION, FACE ADDRESSING, GEOMETRY EDITS & VALIDATION
+// =========================================================================
+
+function polyTypeName(sides) {
+  if (sides === 3) return 'triangle';
+  if (sides === 4) return 'quad';
+  if (sides === 5) return 'pentagon';
+  if (sides === 6) return 'hexagon';
+  return `${sides}-gon`;
+}
+
+function computeFaceMetrics(topo) {
+  const { N, vertices, faces } = topo;
+  const centroids = new Array(N);
+  const normals = new Array(N);
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+
+  for (let f = 0; f < N; f++) {
+    const fv = faces[f];
+    const c = new THREE.Vector3();
+    for (let k = 0; k < fv.length; k++) c.add(vertices[fv[k]]);
+    c.divideScalar(fv.length);
+    centroids[f] = c;
+
+    e1.subVectors(vertices[fv[1]], vertices[fv[0]]);
+    e2.subVectors(vertices[fv[2]], vertices[fv[0]]);
+    const n = new THREE.Vector3().crossVectors(e1, e2);
+    if (n.lengthSq() > 1e-12) n.normalize();
+    else n.copy(c).normalize();
+    if (topo.faceOrientation && topo.faceOrientation[f] === -1) n.negate();
+    normals[f] = n;
+  }
+  return { centroids, normals };
+}
+
+function getPentagonCaps(topo) {
+  const caps = [];
+  for (let v = 0; v < topo.vertices.length; v++) {
+    const inc = topo.vertexFaces[v];
+    if (inc.length === 5) {
+      caps.push({
+        vertexId: v,
+        pos: topo.vertices[v],
+        faces: inc.map(x => x.faceId)
+      });
+    }
+  }
+  return caps;
+}
+
+/**
+ * Tier 2: Resolve any face selector into { faces: number[], faceRing: Map<faceId, ring>, center: Vector3 }.
+ * Supported selectors:
+ *   - { faces: [42, 43] }
+ *   - { seedFace: 42, radius: 1, typeFilter: "triangle" }
+ *   - { cap: "pentagon", nearestTo: [0,0,1], radius: 1 }
+ *   - { type: "pentagon" | "triangle" | "quad" | "any", nearestTo: [0,0,1], radius: 0 }
+ *   - { band: "equator", width: 0.14 }
+ */
+export function selectFaces(topo, sel = {}) {
+  const { N, faceSides, faceAdj, vertices } = topo;
+  const { centroids } = computeFaceMetrics(topo);
+  const faceRing = new Map();
+  let seedFaces = [];
+  let center = new THREE.Vector3(0, 0, 0);
+
+  if (Array.isArray(sel)) {
+    seedFaces = sel.filter(f => Number.isInteger(f) && f >= 0 && f < N);
+  } else if (Array.isArray(sel.faces)) {
+    seedFaces = sel.faces.filter(f => Number.isInteger(f) && f >= 0 && f < N);
+  } else if (sel.band === 'equator' || Array.isArray(sel.yRange)) {
+    const halfW = typeof sel.width === 'number' ? sel.width * 0.5 : 0.08;
+    const yMin = Array.isArray(sel.yRange) ? sel.yRange[0] : -halfW;
+    const yMax = Array.isArray(sel.yRange) ? sel.yRange[1] : halfW;
+    for (let f = 0; f < N; f++) {
+      if (centroids[f].y >= yMin && centroids[f].y <= yMax) {
+        seedFaces.push(f);
+      }
+    }
+  } else if (sel.cap === 'pentagon' || (sel.type === 'pentagon' && !Array.from(faceSides).includes(5))) {
+    // On pure-triangle geodesic spheres, "pentagon" refers to one of the 12 degree-5 pentagonal caps!
+    const caps = getPentagonCaps(topo);
+    if (caps.length > 0) {
+      const target = Array.isArray(sel.nearestTo)
+        ? new THREE.Vector3(sel.nearestTo[0], sel.nearestTo[1], sel.nearestTo[2]).normalize()
+        : new THREE.Vector3(0, 0, 1);
+      let bestCap = caps[0];
+      let bestDot = -Infinity;
+      for (const cap of caps) {
+        const d = cap.pos.clone().normalize().dot(target);
+        if (d > bestDot) { bestDot = d; bestCap = cap; }
+      }
+      seedFaces = bestCap.faces.slice();
+      center.copy(bestCap.pos);
+    }
+  } else if (typeof sel.seedFace === 'number' && sel.seedFace >= 0 && sel.seedFace < N) {
+    seedFaces = [sel.seedFace];
+    center.copy(centroids[sel.seedFace]);
+  } else if (Array.isArray(sel.nearestTo)) {
+    const target = new THREE.Vector3(sel.nearestTo[0], sel.nearestTo[1], sel.nearestTo[2]).normalize();
+    const wantType = sel.type && sel.type !== 'any' ? sel.type : null;
+    let bestF = -1;
+    let bestDot = -Infinity;
+    for (let f = 0; f < N; f++) {
+      if (wantType && polyTypeName(faceSides[f]) !== wantType) continue;
+      const d = centroids[f].clone().normalize().dot(target);
+      if (d > bestDot) { bestDot = d; bestF = f; }
+    }
+    if (bestF !== -1) {
+      seedFaces = [bestF];
+      center.copy(centroids[bestF]);
+    }
+  }
+
+  // BFS expansion by radius
+  const radius = Math.max(0, parseInt(sel.radius, 10) || 0);
+  const queue = [];
+  for (const f of seedFaces) {
+    if (!faceRing.has(f)) {
+      faceRing.set(f, 0);
+      queue.push(f);
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const u = queue[i];
+    const r = faceRing.get(u);
+    if (r >= radius) continue;
+    for (const v of faceAdj[u]) {
+      if (!faceRing.has(v)) {
+        faceRing.set(v, r + 1);
+        queue.push(v);
+      }
+    }
+  }
+
+  let selected = Array.from(faceRing.keys());
+  if (sel.typeFilter && sel.typeFilter !== 'any') {
+    selected = selected.filter(f => polyTypeName(faceSides[f]) === sel.typeFilter);
+  }
+  if (center.lengthSq() < 1e-10 && selected.length > 0) {
+    for (const f of selected) center.add(centroids[f]);
+    center.divideScalar(selected.length);
+  }
+
+  return { faces: selected, faceRing, center };
+}
+
+function recomputeVertexNormalsInPlace(topo) {
+  const { N, vertices, faces, vertexNormals } = topo;
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const cross = new THREE.Vector3();
+  for (let v = 0; v < vertexNormals.length; v++) vertexNormals[v].set(0, 0, 0);
+  for (let f = 0; f < N; f++) {
+    const fv = faces[f];
+    e1.subVectors(vertices[fv[1]], vertices[fv[0]]);
+    e2.subVectors(vertices[fv[2]], vertices[fv[0]]);
+    cross.crossVectors(e1, e2);
+    if (cross.lengthSq() > 1e-12) cross.normalize();
+    if (topo.faceOrientation && topo.faceOrientation[f] === -1) cross.negate();
+    for (let k = 0; k < fv.length; k++) vertexNormals[fv[k]].add(cross);
+  }
+  for (let v = 0; v < vertexNormals.length; v++) {
+    if (vertexNormals[v].lengthSq() > 1e-10) vertexNormals[v].normalize();
+    else vertexNormals[v].copy(vertices[v]).normalize();
+  }
+}
+
+/**
+ * Tier 3: Deterministically apply declarative geometry/orientation edits to a topology.
+ * Preserves exact face IDs and edge adjacency so puzzles, solver, and shakeup stay valid.
+ */
+export function applyMeshEdits(topo, edits = []) {
+  if (!Array.isArray(edits) || edits.length === 0) return topo;
+  if (!topo.faceOrientation) topo.faceOrientation = new Int8Array(topo.N).fill(1);
+
+  for (const edit of edits) {
+    if (!edit || !edit.op) continue;
+    const selector = edit.select || edit;
+    const { faces: selFaces, center } = selectFaces(topo, selector);
+    if (selFaces.length === 0) continue;
+
+    if (edit.op === 'flipNormals') {
+      for (const f of selFaces) {
+        topo.faceOrientation[f] = topo.faceOrientation[f] === -1 ? 1 : -1;
+      }
+      recomputeVertexNormalsInPlace(topo);
+      continue;
+    }
+
+    if (edit.op === 'displace') {
+      const amount = typeof edit.amount === 'number' ? edit.amount : -0.25;
+      const falloff = edit.falloff || 'smooth';
+      const along = edit.along || 'radial';
+      const customAxis = Array.isArray(edit.axis)
+        ? new THREE.Vector3(edit.axis[0], edit.axis[1], edit.axis[2]).normalize()
+        : null;
+
+      // Collect unique vertices belonging to selected faces & find boundary vertices
+      const selFaceSet = new Set(selFaces);
+      const vertSet = new Set();
+      for (const f of selFaces) {
+        for (const vi of topo.faces[f]) vertSet.add(vi);
+      }
+
+      const boundaryVerts = new Set();
+      for (const vi of vertSet) {
+        const inc = topo.vertexFaces[vi];
+        if (inc.some(entry => !selFaceSet.has(entry.faceId))) {
+          boundaryVerts.add(vi);
+        }
+      }
+
+      // Compute average outward normal of the selected region (for along === 'normal')
+      const { normals } = computeFaceMetrics(topo);
+      const regionNormal = new THREE.Vector3();
+      for (const f of selFaces) regionNormal.add(normals[f]);
+      if (regionNormal.lengthSq() > 1e-10) regionNormal.normalize();
+      else regionNormal.copy(center).normalize();
+
+      // Compute max distance from region center for smooth/bowl/linear falloff
+      let maxDist = 1e-6;
+      const distMap = new Map();
+      for (const vi of vertSet) {
+        const d = topo.vertices[vi].distanceTo(center);
+        distMap.set(vi, d);
+        if (d > maxDist) maxDist = d;
+      }
+
+      const dir = new THREE.Vector3();
+      for (const vi of vertSet) {
+        // Keep outer rim anchored smoothly when using non-flat falloff
+        if (falloff !== 'flat' && boundaryVerts.has(vi) && vertSet.size > boundaryVerts.size) {
+          continue;
+        }
+        const t = Math.min(1, distMap.get(vi) / maxDist);
+        let w = 1.0;
+        if (falloff === 'linear') w = 1.0 - t;
+        else if (falloff === 'smooth') w = 0.5 * (1.0 + Math.cos(Math.PI * t));
+        else if (falloff === 'bowl') w = Math.sqrt(Math.max(0, 1.0 - t * t));
+
+        if (along === 'axis' && customAxis) dir.copy(customAxis);
+        else if (along === 'normal') dir.copy(regionNormal);
+        else dir.copy(topo.vertices[vi]).normalize();
+
+        topo.vertices[vi].addScaledVector(dir, amount * w);
+      }
+      recomputeVertexNormalsInPlace(topo);
+    }
+  }
+  return topo;
+}
+
+/**
+ * Tier 4: Validate topology health (connectivity, open edges, degenerate faces, flipped count).
+ */
+export function validateMeshTopology(topo) {
+  const { N, M, vertices, faces, edgeFaces, faceAdj } = topo;
+  let openEdges = 0;
+  for (let e = 0; e < M; e++) if (edgeFaces[e][1] === -1) openEdges++;
+
+  // BFS connectivity check
+  const vis = new Uint8Array(N);
+  let reached = 0;
+  if (N > 0) {
+    const q = [0];
+    vis[0] = 1;
+    reached = 1;
+    for (let i = 0; i < q.length; i++) {
+      for (const nb of faceAdj[q[i]]) {
+        if (!vis[nb]) { vis[nb] = 1; reached++; q.push(nb); }
+      }
+    }
+  }
+
+  let degenerateFaces = 0;
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), cr = new THREE.Vector3();
+  for (let f = 0; f < N; f++) {
+    const fv = faces[f];
+    e1.subVectors(vertices[fv[1]], vertices[fv[0]]);
+    e2.subVectors(vertices[fv[2]], vertices[fv[0]]);
+    if (cr.crossVectors(e1, e2).lengthSq() < 1e-10) degenerateFaces++;
+  }
+
+  let flippedFaces = 0;
+  if (topo.faceOrientation) {
+    for (let f = 0; f < N; f++) if (topo.faceOrientation[f] === -1) flippedFaces++;
+  }
+
+  return {
+    ok: N > 0 && reached === N && degenerateFaces === 0,
+    faces: N,
+    edges: M,
+    connected: reached === N,
+    openEdges,
+    degenerateFaces,
+    flippedFaces
+  };
+}
+
+/**
+ * Tier 1: Rich introspection JSON for the Local AI Architect.
+ */
+export function introspectTopology(topo, opts = {}) {
+  const { centroids, normals } = computeFaceMetrics(topo);
+  const polygonTypes = {};
+  for (let f = 0; f < topo.N; f++) {
+    const tn = polyTypeName(topo.faceSides[f]);
+    polygonTypes[tn] = (polygonTypes[tn] || 0) + 1;
+  }
+
+  const pentagonCaps = getPentagonCaps(topo).map(c => ({
+    vertexId: c.vertexId,
+    pos: [+c.pos.x.toFixed(4), +c.pos.y.toFixed(4), +c.pos.z.toFixed(4)],
+    faces: c.faces
+  }));
+
+  const makeFaceRec = (f) => ({
+    id: f,
+    type: polyTypeName(topo.faceSides[f]),
+    sides: topo.faceSides[f],
+    centroid: [+centroids[f].x.toFixed(4), +centroids[f].y.toFixed(4), +centroids[f].z.toFixed(4)],
+    normal: [+normals[f].x.toFixed(4), +normals[f].y.toFixed(4), +normals[f].z.toFixed(4)],
+    orientation: (topo.faceOrientation && topo.faceOrientation[f] === -1) ? 'in' : 'out',
+    neighbors: topo.faceAdj[f]
+  });
+
+  let facesOut = [];
+  if (opts.query) {
+    const sel = selectFaces(topo, opts.query);
+    facesOut = sel.faces.map(makeFaceRec);
+  } else if (opts.includeFaces || topo.N <= 60) {
+    for (let f = 0; f < topo.N; f++) facesOut.push(makeFaceRec(f));
+  } else {
+    for (let f = 0; f < Math.min(12, topo.N); f++) facesOut.push(makeFaceRec(f));
+  }
+
+  return {
+    meshId: topo.presetId || 'custom',
+    faceCount: topo.N,
+    vertexCount: topo.vertices.length,
+    edgeCount: topo.M,
+    polygonTypes,
+    pentagonCaps,
+    hexCapCount: topo.hexVertices.length,
+    health: validateMeshTopology(topo),
+    facesReturned: facesOut.length,
+    faces: facesOut
+  };
 }

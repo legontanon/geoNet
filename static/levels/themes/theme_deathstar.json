@@ -1,0 +1,27 @@
+{
+  "colors": {
+    "bg": "#05070a",
+    "innerCore": "#0a0d11",
+    "tileUnpowered": "#1c2026",
+    "tilePowered": "#4dff88",
+    "tileLocked": "#2a2f38",
+    "tileHoverTint": "#8fffb8",
+    "pipeUnpowered": "#3a4048",
+    "pipePowered": "#7dffb0",
+    "pipeLoop": "#4dff88",
+    "coreUnpowered": "#141821",
+    "corePowered": "#c8ffe0",
+    "coreLoop": "#4dff88",
+    "lockDot": "#ff3b2f",
+    "serverCore": "#0d1016",
+    "serverEmissive": "#4dff88",
+    "hexBtnIdle": "#1c2026",
+    "hexBtnHover": "#4dff88"
+  },
+  "materials": {
+    "tileRoughness": 0.85,
+    "pipeRoughness": 0.2
+  },
+  "id": "theme_deathstar",
+  "kind": "theme"
+}

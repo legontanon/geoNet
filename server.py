@@ -15,6 +15,7 @@ from pathlib import Path
 import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urlparse
+from mesh_introspect import introspect_mesh
 
 ROOT_DIR = Path(__file__).resolve().parent
 STATIC_DIR = ROOT_DIR / "static"
@@ -85,6 +86,78 @@ def read_object(kind_plural: str, obj_id: str) -> dict | None:
         return json.loads(p.read_text(encoding="utf-8"))
 
 
+
+def find_mesh_references(mesh_id: str) -> list[str]:
+    """Return all boards, levels, or derived meshes that reference mesh_id."""
+    refs: list[str] = []
+
+    # 1. Boards referencing meshId
+    boards_dir = LEVELS_DIR / "boards"
+    if boards_dir.exists():
+        for f in sorted(boards_dir.glob("*.json")):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                if data.get("meshId") == mesh_id:
+                    refs.append(f"boards/{data.get('id', f.stem)}")
+            except Exception:
+                pass
+
+    # 2. Levels referencing meshId inline (board.meshId or board.source.baseMesh)
+    levels_dir = LEVELS_DIR / "levels"
+    if levels_dir.exists():
+        for f in sorted(levels_dir.glob("*.json")):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                board = data.get("board")
+                if isinstance(board, dict):
+                    src = board.get("source") if isinstance(board.get("source"), dict) else {}
+                    if board.get("meshId") == mesh_id or src.get("baseMesh") == mesh_id:
+                        refs.append(f"levels/{data.get('id', f.stem)}")
+            except Exception:
+                pass
+
+    # 3. Other mesh_edit meshes referencing baseMesh
+    meshes_dir = LEVELS_DIR / "meshes"
+    if meshes_dir.exists():
+        for f in sorted(meshes_dir.glob("*.json")):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                other_id = data.get("id", f.stem)
+                if other_id != mesh_id and data.get("baseMesh") == mesh_id:
+                    refs.append(f"meshes/{other_id}")
+            except Exception:
+                pass
+
+    return refs
+
+
+def list_meshes_with_usage() -> list[dict]:
+    """List all stored custom meshes with format metadata and reference counts."""
+    folder = LEVELS_DIR / "meshes"
+    out: list[dict] = []
+    if not folder.exists():
+        return out
+    for f in sorted(folder.glob("*.json")):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            mid = data.get("id", f.stem)
+            used_by = find_mesh_references(mid)
+            out.append({
+                "id": mid,
+                "title": data.get("title", mid),
+                "format": data.get("format", "unknown"),
+                "style": data.get("style"),
+                "baseMesh": data.get("baseMesh"),
+                "usedBy": used_by,
+                "inUse": len(used_by) > 0,
+                "canDelete": len(used_by) == 0,
+                "updatedAt": datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc).isoformat(),
+            })
+        except Exception:
+            pass
+    return out
+
+
 def write_object(kind_plural: str, obj_id: str, data: dict) -> dict:
     payload = copy.deepcopy(data)
     payload["id"] = obj_id
@@ -153,6 +226,12 @@ def build_ai_schema() -> dict:
         ],
         "endpoints": {
             "schema": "GET /api/ai/schema",
+            "inspect_mesh": "GET /api/ai/mesh/{meshId}?compact=1",
+            "list_meshes": "GET /api/meshes",
+            "get_mesh": "GET /api/meshes/{id}",
+            "create_mesh": "POST /api/meshes",
+            "store_mesh": "PUT /api/meshes/{id}",
+            "delete_unused_mesh": "DELETE /api/meshes/{id} (409 if referenced)",
             "list_objects": "GET /api/objects/{kind}",
             "get_object": "GET /api/objects/{kind}/{id}",
             "put_object": "PUT /api/objects/{kind}/{id}",
@@ -164,7 +243,8 @@ def build_ai_schema() -> dict:
         },
         "schemas": {
             "mesh": {
-                "formats": ["voxels", "polygons", "obj"],
+                "formats": ["mesh_edit", "voxels", "polygons", "obj"],
+                "mesh_edit_fields": {"baseMesh": "geo_180|...", "edits": [{"op": "displace|flipNormals", "select": {"cap": "pentagon", "nearestTo": [0,0,1], "radius": 1}, "along": "radial|normal|axis", "amount": -0.34, "falloff": "bowl|smooth|linear|flat"}]},
                 "voxels_fields": {"voxels": "[x,y,z][]", "style": "beveled|square", "sub": "1..3"},
                 "polygons_fields": {"vertices": "[x,y,z][]", "faces": "int[][]"},
                 "obj_fields": {"obj": "Wavefront .obj text"},
@@ -274,9 +354,45 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True, "file": str(self.data_file), "levels_dir": str(LEVELS_DIR)})
             return
 
+        # Meshes CRUD: GET /api/meshes and GET /api/meshes/<id>
+        if path == "/api/meshes":
+            self._send_json(HTTPStatus.OK, {"ok": True, "meshes": list_meshes_with_usage()})
+            return
+
+        m_get_mesh = re.match(r"^/api/meshes/([a-zA-Z0-9_-]{1,80})$", path)
+        if m_get_mesh:
+            mesh_id = m_get_mesh.group(1)
+            obj = read_object("meshes", mesh_id)
+            if obj is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "mesh_not_found"})
+                return
+            used_by = find_mesh_references(mesh_id)
+            payload = dict(obj)
+            payload["_meta"] = {
+                "usedBy": used_by,
+                "inUse": len(used_by) > 0,
+                "canDelete": len(used_by) == 0,
+            }
+            self._send_json(HTTPStatus.OK, payload)
+            return
+
         if path == "/api/ai/schema":
             self._send_json(HTTPStatus.OK, build_ai_schema())
             return
+
+        # Mesh Introspection endpoint: GET /api/ai/mesh/<meshId>[?compact=1]
+        m_mesh = re.match(r"^/api/ai/mesh/([a-zA-Z0-9_-]+)$", path)
+        if m_mesh:
+            mesh_id = m_mesh.group(1)
+            qs = parse_qs(parsed.query)
+            compact = (qs.get("compact") or ["0"])[0] in ("1", "true", "yes")
+            info = introspect_mesh(mesh_id, LEVELS_DIR, compact=compact)
+            if info is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"mesh_not_found: {mesh_id}"})
+            else:
+                self._send_json(HTTPStatus.OK, info)
+            return
+
 
         if path == "/api/events":
             self._handle_sse()
@@ -462,6 +578,23 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
             return
 
+        if path == "/api/meshes":
+            try:
+                body = self._read_json_body()
+                mesh_id = str(body.get("id", "")).strip()
+                if not VALID_ID_RE.match(mesh_id):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_mesh_id"})
+                    return
+                overwrite = bool(body.pop("overwrite", False))
+                if not overwrite and object_path("meshes", mesh_id).exists():
+                    self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": "mesh_already_exists", "id": mesh_id})
+                    return
+                saved = write_object("meshes", mesh_id, body)
+                self._send_json(HTTPStatus.CREATED, {"ok": True, "mesh": saved})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/ai/preview":
             try:
                 body = self._read_json_body()
@@ -499,6 +632,17 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
 
     def do_PUT(self):
         path = urlparse(self.path).path
+        m_put_mesh = re.match(r"^/api/meshes/([a-zA-Z0-9_-]{1,80})$", path)
+        if m_put_mesh:
+            mesh_id = m_put_mesh.group(1)
+            try:
+                body = self._read_json_body()
+                saved = write_object("meshes", mesh_id, body)
+                self._send_json(HTTPStatus.OK, {"ok": True, "mesh": saved})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
         kind, obj_id, err = self._parse_object_route(path)
         if err or not kind or not obj_id:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "invalid_route"})
@@ -530,6 +674,22 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlparse(self.path).path
+        m_del_mesh = re.match(r"^/api/meshes/([a-zA-Z0-9_-]{1,80})$", path)
+        if m_del_mesh:
+            mesh_id = m_del_mesh.group(1)
+            p = object_path("meshes", mesh_id)
+            if not p.exists():
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "mesh_not_found"})
+                return
+            refs = find_mesh_references(mesh_id)
+            if refs:
+                self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": "mesh_in_use", "usedBy": refs})
+                return
+            with WRITE_LOCK:
+                p.unlink()
+            self._send_json(HTTPStatus.OK, {"ok": True, "deleted": mesh_id})
+            return
+
         kind, obj_id, err = self._parse_object_route(path)
         if err or not kind or not obj_id:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "invalid_route"})
@@ -538,6 +698,11 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
         if not p.exists():
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
             return
+        if kind == "meshes":
+            refs = find_mesh_references(obj_id)
+            if refs:
+                self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": "mesh_in_use", "usedBy": refs})
+                return
         with WRITE_LOCK:
             p.unlink()
         self._send_json(HTTPStatus.OK, {"ok": True, "deleted": f"{kind}/{obj_id}"})
