@@ -13,6 +13,7 @@ import {
 import { mountAiChat } from './ai_chat.js';
 
 const MESH_SCALE = 2.4;
+const BUILTIN_ALL_SET = 'all';
 
 const STUDIO_COLORS = {
   bg: 0x090c12,
@@ -42,6 +43,9 @@ const elSelSummary = document.getElementById('sel-summary');
 const elHoverReadout = document.getElementById('hover-readout');
 const elToast = document.getElementById('toast');
 const elBtnUndo = document.getElementById('btn-ms-undo');
+const elBtnAlignXY = document.getElementById('btn-align-xy');
+const elBtnAlignXZ = document.getElementById('btn-align-xz');
+const elBtnAlignZY = document.getElementById('btn-align-zy');
 const elPolyOpacity = document.getElementById('inp-poly-opacity');
 const elPolyOpacityVal = document.getElementById('val-poly-opacity');
 const elNodeScale = document.getElementById('inp-node-scale');
@@ -180,8 +184,16 @@ function renderFrame() {
 }
 
 // --- Geometry & Visual Rebuilding ---
+function syncAllNamedSet() {
+  const V = doc.vertices.length;
+  const all = new Array(V);
+  for (let i = 0; i < V; i++) all[i] = i;
+  doc.namedSets[BUILTIN_ALL_SET] = all;
+}
+
 function recomputeEdgesAndStats() {
   const V = doc.vertices.length;
+  syncAllNamedSet();
   const edgeMap = new Map();
   const edges = [];
   const vertAdj = Array.from({ length: V }, () => new Set());
@@ -230,6 +242,7 @@ function recomputeEdgesAndStats() {
     <div class="col-span-2">Polys: <span class="text-sky-300">${doc.faces.length} (${polySummary || 'none'})</span></div>
     <div class="col-span-2">Health: <span class="${openEdges === 0 ? 'text-emerald-400' : 'text-amber-300'}">${openEdges === 0 ? 'Watertight ✓' : `${openEdges} open edge(s)`}</span></div>
   `;
+  renderNamedSetsUI();
 }
 
 function disposeVisuals() {
@@ -432,6 +445,10 @@ function updateSelectionHUD() {
   const nSel = selectedNodes.size;
   const fullFaces = getFullySelectedFaces();
   elSelBadge.textContent = `${nSel} node${nSel === 1 ? '' : 's'}`;
+  const noFullFace = fullFaces.length === 0;
+  if (elBtnAlignXY) elBtnAlignXY.disabled = noFullFace;
+  if (elBtnAlignXZ) elBtnAlignXZ.disabled = noFullFace;
+  if (elBtnAlignZY) elBtnAlignZY.disabled = noFullFace;
   if (nSel === 0) {
     elSelSummary.textContent = 'Click any node sphere or polygon surface to add/remove nodes.';
   } else {
@@ -450,6 +467,10 @@ function addNamedSet(name, nodes = selectedNodes) {
     showToast('Enter a name for the NamedSet');
     return false;
   }
+  if (cleanName === BUILTIN_ALL_SET) {
+    showToast('"all" is a built-in auto-updated NamedSet');
+    return false;
+  }
   const V = doc.vertices.length;
   const list = Array.from(new Set(Array.from(nodes).filter(i => Number.isInteger(i) && i >= 0 && i < V)))
     .sort((a, b) => a - b);
@@ -462,6 +483,10 @@ function addNamedSet(name, nodes = selectedNodes) {
 
 function deleteNamedSet(name) {
   const cleanName = String(name || '').trim();
+  if (cleanName === BUILTIN_ALL_SET) {
+    showToast('Cannot delete built-in "all" NamedSet');
+    return false;
+  }
   if (!cleanName || !Object.prototype.hasOwnProperty.call(doc.namedSets, cleanName)) {
     return false;
   }
@@ -502,7 +527,7 @@ function updateNamedSetStatus() {
   const activeName = elNsSelect.value;
   const hasActive = Boolean(activeName && Array.isArray(doc.namedSets[activeName]));
   elBtnNsUse.disabled = !hasActive;
-  elBtnNsDelete.disabled = !hasActive;
+  elBtnNsDelete.disabled = !hasActive || activeName === BUILTIN_ALL_SET;
 
   if (!hasActive) {
     const totalSets = Object.keys(doc.namedSets).length;
@@ -513,29 +538,28 @@ function updateNamedSetStatus() {
   }
   const setNodes = doc.namedSets[activeName];
   const sub = isSubsetOf(activeName, selectedNodes);
+  const autoTag = activeName === BUILTIN_ALL_SET ? ' (auto)' : '';
   elNsStatus.textContent =
-    `"${activeName}": ${setNodes.length} node${setNodes.length === 1 ? '' : 's'} · ` +
+    `"${activeName}"${autoTag}: ${setNodes.length} node${setNodes.length === 1 ? '' : 's'} · ` +
     `isSubsetOf: ${sub ? 'true ✓' : 'false'}`;
 }
 
 function renderNamedSetsUI(selectName = null) {
+  syncAllNamedSet();
   const prev = selectName !== null ? selectName : elNsSelect.value;
-  const names = Object.keys(doc.namedSets).sort();
+  const customNames = Object.keys(doc.namedSets)
+    .filter(n => n !== BUILTIN_ALL_SET)
+    .sort();
+  const names = [BUILTIN_ALL_SET, ...customNames];
   elNsSelect.innerHTML = '';
-  if (names.length === 0) {
+  for (const name of names) {
     const opt = document.createElement('option');
-    opt.value = '';
-    opt.textContent = '— No NamedSets —';
+    opt.value = name;
+    const suffix = name === BUILTIN_ALL_SET ? ' · auto' : '';
+    opt.textContent = `${name} (${doc.namedSets[name].length} nodes${suffix})`;
     elNsSelect.appendChild(opt);
-  } else {
-    for (const name of names) {
-      const opt = document.createElement('option');
-      opt.value = name;
-      opt.textContent = `${name} (${doc.namedSets[name].length} nodes)`;
-      elNsSelect.appendChild(opt);
-    }
-    elNsSelect.value = names.includes(prev) ? prev : names[0];
   }
+  elNsSelect.value = names.includes(prev) ? prev : BUILTIN_ALL_SET;
   updateNamedSetStatus();
 }
 
@@ -574,8 +598,9 @@ function undo() {
   doc.faces = prev.faces.map(fv => fv.slice());
   if (prev.namedSets) {
     doc.namedSets = JSON.parse(JSON.stringify(prev.namedSets));
-    renderNamedSetsUI();
   }
+  syncAllNamedSet();
+  renderNamedSetsUI();
 
   if (topoChanged) {
     selectedNodes.clear();
@@ -600,11 +625,13 @@ function loadFromTopology(topo, { id, title, isSavedOnServer = false, namedSets 
   if (namedSets && typeof namedSets === 'object') {
     const V = doc.vertices.length;
     for (const [k, arr] of Object.entries(namedSets)) {
+      if (k === BUILTIN_ALL_SET) continue;
       if (Array.isArray(arr)) {
         doc.namedSets[k] = Array.from(new Set(arr.filter(i => Number.isInteger(i) && i >= 0 && i < V))).sort((a, b) => a - b);
       }
     }
   }
+  syncAllNamedSet();
   selectedNodes.clear();
   undoStack.length = 0;
   hoveredNode = -1;
@@ -617,17 +644,16 @@ function loadFromTopology(topo, { id, title, isSavedOnServer = false, namedSets 
 }
 
 function exportDocumentSpec() {
+  syncAllNamedSet();
   const spec = {
     id: sanitizeId(elInpId.value) || doc.id,
     kind: 'mesh',
     title: elInpTitle.value.trim() || doc.title || doc.id,
     format: 'polygons',
     vertices: doc.vertices.map(v => [+v.x.toFixed(5), +v.y.toFixed(5), +v.z.toFixed(5)]),
-    faces: doc.faces.map(fv => fv.slice())
+    faces: doc.faces.map(fv => fv.slice()),
+    namedSets: JSON.parse(JSON.stringify(doc.namedSets))
   };
-  if (Object.keys(doc.namedSets).length > 0) {
-    spec.namedSets = JSON.parse(JSON.stringify(doc.namedSets));
-  }
   return spec;
 }
 
@@ -921,50 +947,150 @@ function smoothSelectedNodes(factor = 0.35) {
   markDirty();
 }
 
-// --- Coplanar Link Operations (DeleteCoPlanarLinks, AddCoPlanarLink, CoPlanarityCheck) ---
-const COPLANAR_NORMAL_DOT = 0.998; // ~3.6 degrees
+/**
+ * AlignToPlane('XY' | 'XZ' | 'ZY'):
+ * Active when all vertices of at least one polygon are selected.
+ * Rotates the mesh around the origin so the selected polygon's outward normal
+ * aligns with +Z (XY), +Y (XZ), or +X (ZY).
+ */
+function alignToPlane(plane, opts = {}) {
+  const fullFaces = getFullySelectedFaces();
+  if (fullFaces.length === 0) {
+    showToast(`Select all vertices of a polygon to use Align${plane}()`);
+    return { ok: false, plane, alignedFaces: 0 };
+  }
+
+  const avgNormal = new THREE.Vector3();
+  for (const f of fullFaces) {
+    const { normal } = computePolygonPlane(doc.faces[f]);
+    avgNormal.add(normal);
+  }
+  if (avgNormal.lengthSq() < 1e-12) {
+    showToast('Selected polygon has degenerate normal');
+    return { ok: false, plane, alignedFaces: 0 };
+  }
+  avgNormal.normalize();
+
+  const planeCfg = {
+    XY: { target: new THREE.Vector3(0, 0, 1), flipAxis: new THREE.Vector3(0, 1, 0), axisKey: 'z', axisLabel: '+Z' },
+    XZ: { target: new THREE.Vector3(0, 1, 0), flipAxis: new THREE.Vector3(1, 0, 0), axisKey: 'y', axisLabel: '+Y' },
+    ZY: { target: new THREE.Vector3(1, 0, 0), flipAxis: new THREE.Vector3(0, 1, 0), axisKey: 'x', axisLabel: '+X' }
+  }[plane] || { target: new THREE.Vector3(0, 0, 1), flipAxis: new THREE.Vector3(0, 1, 0), axisKey: 'z', axisLabel: '+Z' };
+
+  const q = new THREE.Quaternion();
+  const dot = avgNormal.dot(planeCfg.target);
+  if (dot < -0.999999) {
+    q.setFromAxisAngle(planeCfg.flipAxis, Math.PI);
+  } else if (dot < 0.999999) {
+    q.setFromUnitVectors(avgNormal, planeCfg.target);
+  }
+
+  pushUndoSnapshot();
+  for (let i = 0; i < doc.vertices.length; i++) {
+    doc.vertices[i].applyQuaternion(q);
+  }
+
+  if (opts && (opts.moveToZ0 || opts.moveToPlane0)) {
+    let sum = 0, count = 0;
+    for (const f of fullFaces) {
+      for (const vi of doc.faces[f]) { sum += doc.vertices[vi][planeCfg.axisKey]; count++; }
+    }
+    const avg = count > 0 ? sum / count : 0;
+    for (let i = 0; i < doc.vertices.length; i++) doc.vertices[i][planeCfg.axisKey] -= avg;
+  }
+
+  updateAllTransformsAndColors();
+  markDirty();
+  showToast(`Aligned ${fullFaces.length} polygon${fullFaces.length === 1 ? '' : 's'} to ${plane} plane (normal → ${planeCfg.axisLabel})`);
+  return { ok: true, plane, alignedFaces: fullFaces.length };
+}
+
+function alignXY(opts = {}) { return alignToPlane('XY', opts); }
+function alignXZ(opts = {}) { return alignToPlane('XZ', opts); }
+function alignZY(opts = {}) { return alignToPlane('ZY', opts); }
+
+/**
+ * RecenterInX / Y / Z:
+ * Translates all mesh vertices along the chosen axis so the bounding-box center
+ * of the selected nodes (or the entire mesh if no nodes are selected) lies at 0.
+ */
+function recenterInAxis(axis) {
+  if (doc.vertices.length === 0) return { ok: false, axis, offset: 0 };
+  const useSelection = selectedNodes.size > 0;
+  const indices = useSelection
+    ? Array.from(selectedNodes).filter(i => i >= 0 && i < doc.vertices.length)
+    : Array.from({ length: doc.vertices.length }, (_, i) => i);
+
+  let minV = Infinity, maxV = -Infinity;
+  for (const vi of indices) {
+    const val = doc.vertices[vi][axis];
+    if (val < minV) minV = val;
+    if (val > maxV) maxV = val;
+  }
+  const center = (minV + maxV) * 0.5;
+  if (Math.abs(center) < 1e-7) {
+    showToast(`Already centered in ${axis.toUpperCase()}`);
+    return { ok: true, axis, offset: 0 };
+  }
+
+  pushUndoSnapshot();
+  for (let i = 0; i < doc.vertices.length; i++) {
+    doc.vertices[i][axis] -= center;
+  }
+  updateAllTransformsAndColors();
+  markDirty();
+  const scope = useSelection ? ' (from selection)' : '';
+  showToast(`Recentered in ${axis.toUpperCase()}${scope} (${(-center).toFixed(4)})`);
+  return { ok: true, axis, offset: +(-center).toFixed(5) };
+}
+
+function recenterInX() { return recenterInAxis('x'); }
+function recenterInY() { return recenterInAxis('y'); }
+function recenterInZ() { return recenterInAxis('z'); }
+
 const COPLANAR_PLANE_TOL = 1e-3;
+const COPLANAR_NORMAL_DOT = 0.9992;
 
 function computePolygonPlane(fv) {
   const k = fv.length;
   const centroid = new THREE.Vector3();
   const normal = new THREE.Vector3();
   for (let i = 0; i < k; i++) {
-    const curr = doc.vertices[fv[i]];
-    const next = doc.vertices[fv[(i + 1) % k]];
-    centroid.add(curr);
-    // Newell's method for robust polygon normal
-    normal.x += (curr.y - next.y) * (curr.z + next.z);
-    normal.y += (curr.z - next.z) * (curr.x + next.x);
-    normal.z += (curr.x - next.x) * (curr.y + next.y);
+    const cur = doc.vertices[fv[i]];
+    const nxt = doc.vertices[fv[(i + 1) % k]];
+    centroid.add(cur);
+    normal.x += (cur.y - nxt.y) * (cur.z + nxt.z);
+    normal.y += (cur.z - nxt.z) * (cur.x + nxt.x);
+    normal.z += (cur.x - nxt.x) * (cur.y + nxt.y);
   }
   centroid.divideScalar(Math.max(1, k));
   if (normal.lengthSq() > 1e-12) normal.normalize();
-  else normal.set(0, 1, 0);
   return { centroid, normal };
 }
 
 function getPolygonPlanarityError(fv) {
   if (fv.length <= 3) return 0;
   const { centroid, normal } = computePolygonPlane(fv);
+  if (normal.lengthSq() < 1e-12) return 0;
   let maxErr = 0;
-  const diff = new THREE.Vector3();
+  const d = new THREE.Vector3();
   for (let i = 0; i < fv.length; i++) {
-    diff.subVectors(doc.vertices[fv[i]], centroid);
-    const err = Math.abs(diff.dot(normal));
-    if (err > maxErr) maxErr = err;
+    d.subVectors(doc.vertices[fv[i]], centroid);
+    const dist = Math.abs(d.dot(normal));
+    if (dist > maxErr) maxErr = dist;
   }
   return maxErr;
 }
 
-function areFacesCoplanar(fvA, fvB, normalDot = COPLANAR_NORMAL_DOT, planeTol = COPLANAR_PLANE_TOL) {
+function areFacesCoplanar(fvA, fvB, dotTol = COPLANAR_NORMAL_DOT, planeTol = COPLANAR_PLANE_TOL) {
   const pA = computePolygonPlane(fvA);
   const pB = computePolygonPlane(fvB);
-  if (pA.normal.dot(pB.normal) < normalDot) return false;
-  const diff = new THREE.Vector3();
+  if (pA.normal.lengthSq() < 1e-12 || pB.normal.lengthSq() < 1e-12) return false;
+  if (pA.normal.dot(pB.normal) < dotTol) return false;
+  const d = new THREE.Vector3();
   for (let i = 0; i < fvB.length; i++) {
-    diff.subVectors(doc.vertices[fvB[i]], pA.centroid);
-    if (Math.abs(diff.dot(pA.normal)) > planeTol) return false;
+    d.subVectors(doc.vertices[fvB[i]], pA.centroid);
+    if (Math.abs(d.dot(pA.normal)) > planeTol) return false;
   }
   return true;
 }
@@ -1773,8 +1899,12 @@ document.getElementById('btn-sculpt-in').addEventListener('click', () => {
   displaceNodes(selectedNodes, -step, along);
 });
 document.getElementById('btn-sculpt-smooth').addEventListener('click', () => smoothSelectedNodes(0.35));
-
-// Coplanar Link buttons
+elBtnAlignXY.addEventListener('click', () => alignXY());
+elBtnAlignXZ.addEventListener('click', () => alignXZ());
+elBtnAlignZY.addEventListener('click', () => alignZY());
+document.getElementById('btn-recenter-x').addEventListener('click', () => recenterInX());
+document.getElementById('btn-recenter-y').addEventListener('click', () => recenterInY());
+document.getElementById('btn-recenter-z').addEventListener('click', () => recenterInZ());
 document.getElementById('btn-split-link').addEventListener('click', () => splitLink());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
@@ -1837,6 +1967,12 @@ function buildAiStudioContext() {
       '{"op":"add_named_set","name":"my_set","nodes":[0,1,2]}',
       '{"op":"delete_named_set","name":"my_set"}',
       '{"op":"use_named_set","name":"my_set"}',
+      '{"op":"align_xy"}',
+      '{"op":"align_xz"}',
+      '{"op":"align_zy"}',
+      '{"op":"recenter_x"}',
+      '{"op":"recenter_y"}',
+      '{"op":"recenter_z"}',
       '{"op":"split_link","nodes":[0,1]}',
       '{"op":"delete_nodes","nodes":[0]}',
       '{"op":"coplanarity_check"}',
@@ -1853,6 +1989,19 @@ function buildAiStudioContext() {
 
 async function handleStudioAiAction(action) {
   const op = action.op;
+
+  if (op === 'align_xy') {
+    return alignXY({ moveToPlane0: Boolean(action.moveToZ0 || action.moveToPlane0) });
+  }
+  if (op === 'align_xz') {
+    return alignXZ({ moveToPlane0: Boolean(action.moveToY0 || action.moveToPlane0) });
+  }
+  if (op === 'align_zy') {
+    return alignZY({ moveToPlane0: Boolean(action.moveToX0 || action.moveToPlane0) });
+  }
+  if (op === 'recenter_x') return recenterInX();
+  if (op === 'recenter_y') return recenterInY();
+  if (op === 'recenter_z') return recenterInZ();
 
   if (op === 'split_link') {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
@@ -2016,6 +2165,12 @@ async function boot() {
     deleteNamedSet,
     useNamedSetAsSelection,
     isSubsetOf,
+    alignXY,
+    alignXZ,
+    alignZY,
+    recenterInX,
+    recenterInY,
+    recenterInZ,
     splitLink,
     deleteNodes,
     deleteCoPlanarLinks,
