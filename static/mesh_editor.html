@@ -212,6 +212,17 @@
           <button id="btn-sculpt-smooth" class="ms-btn" title="Laplacian smooth selected vertices toward neighbors">Smooth Selected</button>
         </div>
 
+        <!-- Coplanar Link Tools -->
+        <div class="ms-card">
+          <div class="ms-label">5. Topology &amp; Coplanar Links</div>
+          <button id="btn-delete-nodes" class="ms-btn text-rose-300" title="Delete selected nodes and cap each hole with the fewest possible polygons">✕ DeleteNodes (Min Polys)</button>
+          <button id="btn-coplanar-check" class="ms-btn text-amber-300" title="Select all vertices that should have a coplanar link between them">CoPlanarityCheck()</button>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-coplanar-add" class="ms-btn text-emerald-300" title="Add coplanar link(s) between selected vertices">+ AddCoPlanarLink</button>
+            <button id="btn-coplanar-del" class="ms-btn text-rose-300" title="Delete coplanar link(s) between selected vertices">− DeleteCoPlanarLinks</button>
+          </div>
+        </div>
+
         <div class="mt-auto text-[10px] text-slate-500 leading-relaxed border-t border-slate-800/80 pt-2">
           <div><span class="kbd">Click Node</span> Toggle vertex</div>
           <div><span class="kbd">Click Link</span> Invert both nodes</div>
