@@ -1269,6 +1269,13 @@ function addBaricenterVertex(nodeIds = selectedNodes, planeTol = COPLANAR_PLANE_
     pos: [+p.x.toFixed(5), +p.y.toFixed(5), +p.z.toFixed(5)]
   };
 }
+
+function tryMergeFacesAcrossEdge(fvA, fvB, u, v) {
+  const kA = fvA.length, kB = fvB.length;
+  let iA = -1, revA = false;
+  for (let i = 0; i < kA; i++) {
+    const a0 = fvA[i], a1 = fvA[(i + 1) % kA];
+    if (a0 === u && a1 === v) { iA = i; revA = false; break; }
     if (a0 === v && a1 === u) { iA = i; revA = true; break; }
   }
   if (iA === -1) return null;
