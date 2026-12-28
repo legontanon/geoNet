@@ -1389,6 +1389,16 @@ async function handleStudioAiAction(action) {
 // Mount AI Architect Chat
 let aiChat = null;
 
+async function boot() {
+  initThree();
+
+  aiChat = mountAiChat({
+    startMinimized: false,
+    getLevelId: () => `mesh:${doc.id}`,
+    getContext: buildAiStudioContext,
+    executeCustomAction: handleStudioAiAction
+  });
+
   // Expose NamedSet & selection helpers for console / future localized ops
   window.meshStudio = {
     addNamedSet,
