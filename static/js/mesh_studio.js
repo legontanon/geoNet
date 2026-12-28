@@ -1124,8 +1124,13 @@ function deleteCoPlanarLinks(nodeIds = selectedNodes) {
 
 /**
  * AddCoPlanarLink(on selected CoPlanarVertexes):
- * Splits polygons that contain non-adjacent selected vertices by inserting a diagonal link.
- * Works on both flat coplanar polygons and warped polygons flagged by CoPlanarityCheck().
+ * Splits polygons that contain non-adjacent selected vertices by inserting diagonal link(s):
+ *  - If selected vertices form an inscribed loop/chord with unselected vertices between them
+ *    (e.g. 5 peaks around a 10-gon star hole, or 2 opposite corners of a quad), connects
+ *    consecutive selected vertices around the polygon perimeter without over-triangulating
+ *    the resulting flat central polygon.
+ *  - If all vertices of a non-planar polygon are selected (e.g. from CoPlanarityCheck()),
+ *    falls back to the best planarity-restoring diagonal.
  */
 function addCoPlanarLink(nodeIds = selectedNodes) {
   const selSet = new Set(nodeIds);
@@ -1140,28 +1145,61 @@ function addCoPlanarLink(nodeIds = selectedNodes) {
 
   while (guard++ < 256) {
     let splitOne = false;
+
     for (let f = 0; f < doc.faces.length; f++) {
       const fv = doc.faces[f];
-      if (fv.length < 4) continue;
-      const best = findBestSplitDiagonal(fv, selSet);
-      if (!best) continue;
+      const k = fv.length;
+      if (k < 4) continue;
 
-      // Allow splitting if the polygon is already coplanar OR if the split improves planarity
-      const curErr = getPolygonPlanarityError(fv);
-      if (curErr > COPLANAR_PLANE_TOL && best.err >= curErr - 1e-6) continue;
+      const selIdx = [];
+      for (let i = 0; i < k; i++) {
+        if (selSet.has(fv[i])) selIdx.push(i);
+      }
+      if (selIdx.length < 2) continue;
+
+      let splitChoice = null;
+
+      // 1) Perimeter ear-cut between consecutive selected vertices that have unselected vertex(es) between them
+      let bestEarSpan = Infinity;
+      let bestEarLen = Infinity;
+      for (let s = 0; s < selIdx.length; s++) {
+        const idxA = selIdx[s];
+        const idxB = selIdx[(s + 1) % selIdx.length];
+        const span = (idxB - idxA + k) % k;
+        if (span <= 1 || span >= k - 1) continue; // already adjacent edge along polygon
+        const u = fv[idxA];
+        const v = fv[idxB];
+        if (hasExistingEdge(u, v)) continue;
+
+        const len = doc.vertices[u].distanceTo(doc.vertices[v]);
+        if (span < bestEarSpan || (span === bestEarSpan && len < bestEarLen)) {
+          bestEarSpan = span;
+          bestEarLen = len;
+          const [p1, p2] = splitPolygonAtIndices(fv, idxA, idxB);
+          splitChoice = { u, v, p1, p2 };
+        }
+      }
+
+      // 2) Fallback: if all vertices of a non-planar polygon are selected, pick best planarity-restoring diagonal
+      if (!splitChoice && getPolygonPlanarityError(fv) > COPLANAR_PLANE_TOL) {
+        const best = findBestSplitDiagonal(fv, selSet);
+        if (best) splitChoice = best;
+      }
+
+      if (!splitChoice) continue;
 
       if (!snapshotTaken) {
         pushUndoSnapshot();
         snapshotTaken = true;
       }
-      doc.faces.splice(f, 1, best.p1, best.p2);
-      // Update vertex adjacency immediately so subsequent iterations know about the new link
-      if (doc.vertAdj[best.u]) doc.vertAdj[best.u].add(best.v);
-      if (doc.vertAdj[best.v]) doc.vertAdj[best.v].add(best.u);
+      doc.faces.splice(f, 1, splitChoice.p1, splitChoice.p2);
+      if (doc.vertAdj[splitChoice.u]) doc.vertAdj[splitChoice.u].add(splitChoice.v);
+      if (doc.vertAdj[splitChoice.v]) doc.vertAdj[splitChoice.v].add(splitChoice.u);
       addedCount++;
       splitOne = true;
       break;
     }
+
     if (!splitOne) break;
   }
 
@@ -1364,6 +1402,78 @@ function deleteNodes(nodeIds = selectedNodes) {
   const deletedCount = V - newVertices.length;
   showToast(`Deleted ${deletedCount} node${deletedCount === 1 ? '' : 's'} (${removedFaces.length} → ${capPolys.length} poly${capPolys.length === 1 ? '' : 's'})`);
   return { deletedNodes: deletedCount, removedFaces: removedFaces.length, addedFaces: capPolys.length };
+}
+
+/**
+ * SplitLink(on selected links):
+ * Splits every edge whose two endpoints are both selected by inserting a midpoint node
+ * into all incident polygons (preserving CCW winding & watertightness), then selects
+ * the newly created midpoint node(s).
+ */
+function splitLink(nodeIds = selectedNodes) {
+  const selSet = new Set(nodeIds);
+  if (selSet.size < 2) {
+    showToast('Select a link (or 2 connected nodes) to split');
+    return { splitLinks: 0, newNodes: [] };
+  }
+
+  const targetEdges = [];
+  for (let e = 0; e < doc.edges.length; e++) {
+    const [u, v] = doc.edges[e];
+    if (selSet.has(u) && selSet.has(v)) {
+      targetEdges.push([u, v]);
+    }
+  }
+
+  if (targetEdges.length === 0) {
+    showToast('No links found between selected nodes');
+    return { splitLinks: 0, newNodes: [] };
+  }
+
+  pushUndoSnapshot();
+
+  const edgeMidMap = new Map();
+  const newNodeIds = [];
+  for (const [u, v] of targetEdges) {
+    const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+    if (edgeMidMap.has(key)) continue;
+    const mid = new THREE.Vector3().addVectors(doc.vertices[u], doc.vertices[v]).multiplyScalar(0.5);
+    const midId = doc.vertices.length;
+    doc.vertices.push(mid);
+    edgeMidMap.set(key, midId);
+    newNodeIds.push(midId);
+  }
+
+  // Insert each midpoint node into every incident polygon along the split edge
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    const k = fv.length;
+    let changed = false;
+    const nextFv = [];
+    for (let i = 0; i < k; i++) {
+      const a = fv[i];
+      const b = fv[(i + 1) % k];
+      nextFv.push(a);
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      const midId = edgeMidMap.get(key);
+      if (midId !== undefined) {
+        nextFv.push(midId);
+        changed = true;
+      }
+    }
+    if (changed) doc.faces[f] = nextFv;
+  }
+
+  selectedNodes.clear();
+  for (const nid of newNodeIds) selectedNodes.add(nid);
+  hoveredNode = -1;
+  hoveredLink = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  markDirty();
+
+  showToast(`Split ${newNodeIds.length} link${newNodeIds.length === 1 ? '' : 's'} (+${newNodeIds.length} node${newNodeIds.length === 1 ? '' : 's'})`);
+  return { splitLinks: newNodeIds.length, newNodes: newNodeIds };
 }
 
 // --- Modal Helpers ---
@@ -1665,6 +1775,7 @@ document.getElementById('btn-sculpt-in').addEventListener('click', () => {
 document.getElementById('btn-sculpt-smooth').addEventListener('click', () => smoothSelectedNodes(0.35));
 
 // Coplanar Link buttons
+document.getElementById('btn-split-link').addEventListener('click', () => splitLink());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
 document.getElementById('btn-coplanar-add').addEventListener('click', () => addCoPlanarLink());
@@ -1726,6 +1837,7 @@ function buildAiStudioContext() {
       '{"op":"add_named_set","name":"my_set","nodes":[0,1,2]}',
       '{"op":"delete_named_set","name":"my_set"}',
       '{"op":"use_named_set","name":"my_set"}',
+      '{"op":"split_link","nodes":[0,1]}',
       '{"op":"delete_nodes","nodes":[0]}',
       '{"op":"coplanarity_check"}',
       '{"op":"add_coplanar_link","nodes":[0,2]}',
@@ -1741,6 +1853,12 @@ function buildAiStudioContext() {
 
 async function handleStudioAiAction(action) {
   const op = action.op;
+
+  if (op === 'split_link') {
+    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
+    const res = splitLink(nodes);
+    return { ok: res.splitLinks > 0, ...res };
+  }
 
   if (op === 'delete_nodes') {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
@@ -1898,6 +2016,7 @@ async function boot() {
     deleteNamedSet,
     useNamedSetAsSelection,
     isSubsetOf,
+    splitLink,
     deleteNodes,
     deleteCoPlanarLinks,
     addCoPlanarLink,
