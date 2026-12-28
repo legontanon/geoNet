@@ -46,6 +46,7 @@ const elBtnUndo = document.getElementById('btn-ms-undo');
 const elBtnAlignXY = document.getElementById('btn-align-xy');
 const elBtnAlignXZ = document.getElementById('btn-align-xz');
 const elBtnAlignZY = document.getElementById('btn-align-zy');
+const elBtnAddBarycenter = document.getElementById('btn-add-barycenter');
 const elPolyOpacity = document.getElementById('inp-poly-opacity');
 const elPolyOpacityVal = document.getElementById('val-poly-opacity');
 const elNodeScale = document.getElementById('inp-node-scale');
@@ -449,6 +450,9 @@ function updateSelectionHUD() {
   if (elBtnAlignXY) elBtnAlignXY.disabled = noFullFace;
   if (elBtnAlignXZ) elBtnAlignXZ.disabled = noFullFace;
   if (elBtnAlignZY) elBtnAlignZY.disabled = noFullFace;
+  if (elBtnAddBarycenter) {
+    elBtnAddBarycenter.disabled = !(nSel >= 3 && areNodesCoplanar(selectedNodes).coplanar);
+  }
   if (nSel === 0) {
     elSelSummary.textContent = 'Click any node sphere or polygon surface to add/remove nodes.';
   } else {
@@ -1179,13 +1183,92 @@ function areFacesCoplanar(fvA, fvB, dotTol = COPLANAR_NORMAL_DOT, planeTol = COP
   return true;
 }
 
-function tryMergeFacesAcrossEdge(fvA, fvB, u, v) {
-  const kA = fvA.length;
-  const kB = fvB.length;
-  let iA = -1, revA = false;
-  for (let i = 0; i < kA; i++) {
-    const a0 = fvA[i], a1 = fvA[(i + 1) % kA];
-    if (a0 === u && a1 === v) { iA = i; revA = false; break; }
+function areNodesCoplanar(nodeIds = selectedNodes, planeTol = COPLANAR_PLANE_TOL) {
+  const V = doc.vertices.length;
+  const list = Array.from(new Set(Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < V)));
+  const barycenter = new THREE.Vector3();
+  if (list.length < 3) {
+    return { coplanar: false, count: list.length, barycenter, maxErr: Infinity };
+  }
+  for (const vi of list) barycenter.add(doc.vertices[vi]);
+  barycenter.divideScalar(list.length);
+
+  // Pick a well-conditioned triangle (p0, p1, p2) to define the plane
+  const p0 = doc.vertices[list[0]];
+  let p1 = p0;
+  let bestDistSq = -1;
+  for (let i = 1; i < list.length; i++) {
+    const p = doc.vertices[list[i]];
+    const dSq = p.distanceToSquared(p0);
+    if (dSq > bestDistSq) { bestDistSq = dSq; p1 = p; }
+  }
+  if (bestDistSq < 1e-12) {
+    return { coplanar: true, count: list.length, barycenter, maxErr: 0 };
+  }
+
+  const e1 = new THREE.Vector3().subVectors(p1, p0);
+  const e2 = new THREE.Vector3();
+  const cr = new THREE.Vector3();
+  const bestNormal = new THREE.Vector3();
+  let bestCrossSq = 0;
+  for (let i = 1; i < list.length; i++) {
+    e2.subVectors(doc.vertices[list[i]], p0);
+    cr.crossVectors(e1, e2);
+    const cSq = cr.lengthSq();
+    if (cSq > bestCrossSq) { bestCrossSq = cSq; bestNormal.copy(cr); }
+  }
+  if (bestCrossSq < 1e-12) {
+    // Collinear points always lie in a common plane
+    return { coplanar: true, count: list.length, barycenter, maxErr: 0 };
+  }
+
+  bestNormal.normalize();
+  let maxErr = 0;
+  const d = new THREE.Vector3();
+  for (const vi of list) {
+    d.subVectors(doc.vertices[vi], barycenter);
+    const err = Math.abs(d.dot(bestNormal));
+    if (err > maxErr) maxErr = err;
+  }
+  return { coplanar: maxErr <= planeTol, count: list.length, barycenter, maxErr };
+}
+
+/**
+ * AddBaricenterVertex(on selected coplanar set):
+ * Adds a detached vertex at the barycenter of 3+ selected coplanar nodes and selects it.
+ */
+function addBaricenterVertex(nodeIds = selectedNodes, planeTol = COPLANAR_PLANE_TOL) {
+  const check = areNodesCoplanar(nodeIds, planeTol);
+  if (check.count < 3) {
+    showToast('Select at least 3 coplanar nodes for AddBaricenterVertex()');
+    return { ok: false, error: 'need_at_least_3_nodes' };
+  }
+  if (!check.coplanar) {
+    showToast(`Selected nodes are not coplanar (max err ${check.maxErr.toFixed(4)})`);
+    return { ok: false, error: 'not_coplanar', maxErr: +check.maxErr.toFixed(5) };
+  }
+
+  pushUndoSnapshot();
+  const newId = doc.vertices.length;
+  doc.vertices.push(check.barycenter.clone());
+
+  selectedNodes.clear();
+  selectedNodes.add(newId);
+  hoveredNode = -1;
+  hoveredLink = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  markDirty();
+
+  const p = check.barycenter;
+  showToast(`Added detached vertex #${newId} at barycenter of ${check.count} coplanar nodes`);
+  return {
+    ok: true,
+    nodeId: newId,
+    fromCount: check.count,
+    pos: [+p.x.toFixed(5), +p.y.toFixed(5), +p.z.toFixed(5)]
+  };
+}
     if (a0 === v && a1 === u) { iA = i; revA = true; break; }
   }
   if (iA === -1) return null;
@@ -2000,6 +2083,7 @@ document.getElementById('btn-flip-y').addEventListener('click', () => flipY());
 document.getElementById('btn-flip-z').addEventListener('click', () => flipZ());
 document.getElementById('btn-split-link').addEventListener('click', () => splitLink());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
+elBtnAddBarycenter.addEventListener('click', () => addBaricenterVertex());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
 document.getElementById('btn-coplanar-add').addEventListener('click', () => addCoPlanarLink());
 document.getElementById('btn-coplanar-del').addEventListener('click', () => deleteCoPlanarLinks());
@@ -2077,6 +2161,7 @@ function buildAiStudioContext() {
       '{"op":"flip_z"}',
       '{"op":"split_link","nodes":[0,1]}',
       '{"op":"delete_nodes","nodes":[0]}',
+      '{"op":"add_baricenter_vertex","nodes":[0,1,2]}',
       '{"op":"coplanarity_check"}',
       '{"op":"add_coplanar_link","nodes":[0,2]}',
       '{"op":"delete_coplanar_links","nodes":[0,1]}',
@@ -2126,10 +2211,10 @@ async function handleStudioAiAction(action) {
     return { ok: res.deletedNodes > 0, ...res };
   }
 
-  if (op === 'add_named_set') {
+  if (op === 'add_baricenter_vertex') {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    const ok = addNamedSet(action.name, nodes);
-    return { ok, name: action.name, count: ok ? doc.namedSets[String(action.name).trim()].length : 0 };
+    const tol = typeof action.tol === 'number' ? action.tol : COPLANAR_PLANE_TOL;
+    return addBaricenterVertex(nodes, tol);
   }
 
   if (op === 'delete_named_set') {
@@ -2293,6 +2378,7 @@ async function boot() {
     flipZ,
     splitLink,
     deleteNodes,
+    addBaricenterVertex,
     deleteCoPlanarLinks,
     addCoPlanarLink,
     coPlanarityCheck,
