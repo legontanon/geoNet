@@ -1,0 +1,7 @@
+{
+  "id": "instant",
+  "kind": "diveAnim",
+  "type": "instant",
+  "durationMs": 0,
+  "endZoom": 6.2
+}

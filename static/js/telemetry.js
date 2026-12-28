@@ -14,32 +14,51 @@ function makeUuid() {
 
 function masksToString(arr) {
   let out = '';
-  for (let i = 0; i < arr.length; i++) out += String(arr[i]);
+  for (let i = 0; i < arr.length; i++) out += arr[i].toString(16);
   return out;
+}
+
+function popcount(m) {
+  let c = 0;
+  while (m) { m &= m - 1; c++; }
+  return c;
 }
 
 export class TelemetryTracker {
   constructor(endpoint = '/api/telemetry') {
     this.endpoint = endpoint;
     this.session = null;
+    this.enabled = true;
+    this.profile = 'full';
+    this.captureEvents = null;
+    this.tags = {};
     this.flushPendingQueue();
+  }
+
+  configure(loggerSpec) {
+    if (!loggerSpec) return;
+    this.enabled = loggerSpec.enabled !== false && loggerSpec.profile !== 'silent';
+    if (loggerSpec.endpoint) this.endpoint = loggerSpec.endpoint;
+    this.profile = loggerSpec.profile || 'full';
+    this.captureEvents = Array.isArray(loggerSpec.captureEvents) ? new Set(loggerSpec.captureEvents) : null;
+    this.tags = loggerSpec.tags || {};
   }
 
   startAttempt({ meshId, targetTier, topo, game, gfx }) {
     const now = Date.now();
     const perf = performance.now();
-    const degHist = { 0: 0, 1: 0, 2: 0, 3: 0 };
+    const degHist = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 };
     let rotatable = 0;
 
     for (let f = 0; f < topo.N; f++) {
       const m = game.solvedMasks[f];
-      const d = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
-      degHist[d]++;
-      if (m !== 7 && m !== 0) rotatable++;
+      const d = popcount(m);
+      degHist[d] = (degHist[d] || 0) + 1;
+      const full = (1 << topo.faceSides[f]) - 1;
+      if (m !== full && m !== 0) rotatable++;
     }
 
-    const rootMask = game.solvedMasks[game.rootFace];
-    const rootDeg = (rootMask & 1) + ((rootMask >> 1) & 1) + ((rootMask >> 2) & 1);
+    const rootDeg = popcount(game.solvedMasks[game.rootFace]);
 
     this.session = {
       finished: false,
@@ -209,6 +228,7 @@ export class TelemetryTracker {
     const s = this.session;
     if (!s || s.finished) return;
     s.finished = true;
+    if (!this.enabled || this.profile === 'silent') return;
     const [activeMs, wallMs] = this._times();
     const evalRes = game.evalRes || { poweredCount: 0, loopEdgeCount: 0 };
 
@@ -233,7 +253,8 @@ export class TelemetryTracker {
         loop_edges_end: evalRes.loopEdgeCount,
         event_count: s.events.length
       },
-      events: s.events
+      tags: this.tags,
+      events: this.profile === 'summary_only' ? [] : (this.captureEvents ? s.events.filter(ev => this.captureEvents.has(ev[2])) : s.events)
     };
 
     this._send(payload, useBeacon);

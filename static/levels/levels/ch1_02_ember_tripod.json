@@ -1,0 +1,12 @@
+{
+  "id": "ch1_02_ember_tripod",
+  "kind": "level",
+  "format": "net3_level_v2",
+  "title": "Chapter 1 \u00b7 Ember Tripod",
+  "board": "tripod_bevel",
+  "shakeup": "standard_full",
+  "theme": "ember_forge",
+  "diveAnim": "dramatic_dive",
+  "endAnim": "power_wave_spin",
+  "logger": "campaign_full"
+}

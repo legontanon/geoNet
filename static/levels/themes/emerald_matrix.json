@@ -1,0 +1,27 @@
+{
+  "id": "emerald_matrix",
+  "kind": "theme",
+  "colors": {
+    "bg": "#060d09",
+    "innerCore": "#030805",
+    "tileUnpowered": "#102118",
+    "tilePowered": "#163022",
+    "tileLocked": "#0a140f",
+    "tileHoverTint": "#14452b",
+    "pipeUnpowered": "#3d5c4a",
+    "pipePowered": "#34d399",
+    "pipeLoop": "#f43f5e",
+    "coreUnpowered": "#0a1710",
+    "corePowered": "#ecfdf5",
+    "coreLoop": "#ff2a5f",
+    "lockDot": "#fbbf24",
+    "serverCore": "#a7f3d0",
+    "serverEmissive": "#059669",
+    "hexBtnIdle": "#4ade80",
+    "hexBtnHover": "#bbf7d0"
+  },
+  "materials": {
+    "tileRoughness": 0.78,
+    "pipeRoughness": 0.28
+  }
+}

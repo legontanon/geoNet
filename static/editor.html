@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Net3 — Level Editor &amp; Mesh Sandbox</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+          onerror="var s=document.createElement('script');s.src='https://unpkg.com/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    #editor-shell { display: flex; width: 100vw; height: 100vh; overflow: hidden; }
+    #editor-sidebar {
+      width: 330px; min-width: 290px; height: 100%; overflow-y: auto;
+      background: rgba(13, 17, 23, 0.96);
+      border-right: 1px solid rgba(148, 163, 184, 0.16);
+      z-index: 20;
+    }
+    #editor-viewport { position: relative; flex: 1; height: 100%; overflow: hidden; }
+    #canvas-container { position: absolute; inset: 0; }
+    input, select, textarea { user-select: text; -webkit-user-select: text; }
+  </style>
+</head>
+<body>
+  <div id="editor-shell">
+    <!-- Left Editor Sidebar -->
+    <aside id="editor-sidebar" class="p-4 flex flex-col gap-4 text-xs">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-violet-400 shadow-[0_0_10px_#a78bfa]"></span>
+          <h1 class="text-sm font-bold tracking-wider uppercase text-slate-100">Net3 Editor</h1>
+        </div>
+        <div class="flex gap-1.5">
+          <button id="btn-ed-theme" class="btn-hud px-2.5 py-1 rounded-md text-[11px] text-amber-300" title="Customize colors &amp; materials">Theme</button>
+          <a href="./index.html" class="btn-hud px-2.5 py-1 rounded-md text-[11px] text-sky-300">Runtime</a>
+          <a href="./telemetry.html" class="btn-hud px-2.5 py-1 rounded-md text-[11px] text-emerald-300">Telemetry</a>
+        </div>
+      </div>
+
+      <!-- Mesh & Generation -->
+      <section class="flex flex-col gap-2.5">
+        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">1. Mesh &amp; Generator</div>
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-400">Mesh Preset</span>
+          <select id="ed-mesh" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none">
+            <optgroup label="Polyhedra &amp; Geodesics">
+              <option value="dodec_12">Dodecahedron (12 pent)</option>
+              <option value="ico_20">Icosahedron (20 tri)</option>
+              <option value="pentakis_60">Pentakis Dodecahedron (60 tri)</option>
+              <option value="geo_80">Geodesic (80 tri)</option>
+              <option value="geo_180" selected>Geodesic (180 tri)</option>
+              <option value="geo_320">Geodesic (320 tri)</option>
+            </optgroup>
+            <optgroup label="Cubes">
+              <option value="cube_54">Square Cube 3x3 (54)</option>
+              <option value="cube_96">Square Cube 4x4 (96)</option>
+              <option value="bevel_56">Beveled Cube 2x2 (56)</option>
+              <option value="bevel_98">Beveled Cube 3x3 (98)</option>
+              <option value="bevel_152">Beveled Cube 4x4 (152)</option>
+            </optgroup>
+            <optgroup label="Tetris — Square (3x3/block)">
+              <option value="tet_i_sq">Tetris I — Square (162)</option>
+              <option value="tet_o_sq">Tetris O — Square (144)</option>
+              <option value="tet_t_sq">Tetris T — Square (162)</option>
+              <option value="tet_l_sq">Tetris L — Square (162)</option>
+              <option value="tet_s_sq">Tetris S — Square (162)</option>
+              <option value="tet_y_sq">Tetris Tripod 3D — Square (162)</option>
+            </optgroup>
+            <optgroup label="Tetris — Beveled">
+              <option value="tet_i_bv">Tetris I — Beveled (74)</option>
+              <option value="tet_o_bv">Tetris O — Beveled (66)</option>
+              <option value="tet_t_bv">Tetris T — Beveled (78)</option>
+              <option value="tet_l_bv">Tetris L — Beveled (76)</option>
+              <option value="tet_s_bv">Tetris S — Beveled (78)</option>
+              <option value="tet_y_bv">Tetris Tripod 3D — Beveled (77)</option>
+            </optgroup>
+            <optgroup label="Other">
+              <option value="torus_144">Torus (144 tri)</option>
+            </optgroup>
+          </select>
+        </label>
+
+        <div class="grid grid-cols-2 gap-2">
+          <label class="flex flex-col gap-1">
+            <span class="text-slate-400">Target Tier</span>
+            <select id="ed-tier" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none">
+              <option value="Any">Any</option>
+              <option value="Easy">Easy</option>
+              <option value="Medium">Medium</option>
+              <option value="Hard">Hard</option>
+              <option value="Brutal">Brutal</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-slate-400">Seed (hex/text)</span>
+            <input id="ed-seed" type="text" placeholder="random" class="btn-hud mono px-2.5 py-1.5 rounded-lg outline-none text-sky-300" />
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-ed-gen" class="btn-hud py-2 rounded-lg font-semibold text-sky-300">Reroll Seed</button>
+          <button id="btn-ed-apply-seed" class="btn-hud py-2 rounded-lg font-semibold">Load Seed</button>
+        </div>
+      </section>
+
+      <!-- Solver & Difficulty Inspector -->
+      <section class="bg-slate-900/70 border border-slate-800 rounded-xl p-3 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">2. Solver Inspector</span>
+          <span id="ed-unique" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Unique ✓</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Difficulty</span>
+          <span id="ed-diff" class="mono font-semibold text-sky-300">—</span>
+        </div>
+        <div id="ed-solver-grid" class="grid grid-cols-2 gap-x-3 gap-y-1 mono text-[11px] text-slate-300 pt-1 border-t border-slate-800/80"></div>
+        <div class="flex gap-1.5 pt-2">
+          <button id="btn-ed-reveal" class="btn-hud flex-1 py-1.5 rounded-lg text-[11px] text-amber-300">Show Solved</button>
+          <button id="btn-ed-find" class="btn-hud flex-1 py-1.5 rounded-lg text-[11px] text-sky-300">Find Unpow</button>
+        </div>
+      </section>
+
+      <!-- Level Spec Export / Launch -->
+      <section class="flex flex-col gap-2">
+        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">3. Custom Trees &amp; Level Spec</div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="btn-ed-critter-a" class="btn-hud py-1.5 rounded-lg text-[10px] text-emerald-300" title="Load 20-face Critter Option A (Arms + Tail) on Icosahedron">Critter A (20)</button>
+          <button id="btn-ed-critter-b" class="btn-hud py-1.5 rounded-lg text-[10px] text-emerald-300" title="Load 20-face Critter Option B (Pelvis Fork) on Icosahedron">Critter B (20)</button>
+          <button id="btn-ed-critter-3" class="btn-hud py-1.5 rounded-lg text-[10px] text-amber-300" title="Load 3 symmetric critters holding hands (2 handshakes, 2 loose hands) on Pentakis Dodecahedron (60)">3-Critter (60)</button>
+        </div>
+        <input id="ed-title" type="text" placeholder="Custom level title..." class="btn-hud px-2.5 py-1.5 rounded-lg outline-none" />
+        <textarea id="ed-json" rows="6" class="btn-hud mono text-[10px] p-2 rounded-lg outline-none text-slate-300 resize-y" placeholder="Paste level JSON with seed, solvedMasks, or edges..."></textarea>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="btn-ed-import" class="btn-hud py-1.5 rounded-lg font-medium text-violet-300">Import JSON</button>
+          <button id="btn-ed-copy" class="btn-hud py-1.5 rounded-lg font-medium">Copy JSON</button>
+          <button id="btn-ed-download" class="btn-hud py-1.5 rounded-lg font-medium">Save .json</button>
+        </div>
+        <button id="btn-ed-play" class="w-full py-2.5 rounded-xl font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors">
+          Play in Runtime →
+        </button>
+      </section>
+
+      <div class="mt-auto pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500 mono">
+        <span id="ed-powered">Pow: 0/0</span>
+        <span id="ed-draws">Draws: 0</span>
+      </div>
+    </aside>
+
+    <!-- Right 3D Viewport -->
+    <main id="editor-viewport">
+      <div id="canvas-container"></div>
+
+      <!-- Floating Theme & Style Dialog (non-blocking so 3D viewport stays interactive) -->
+      <div id="theme-dialog" class="hidden fixed top-4 right-4 z-40 w-80 max-h-[calc(100vh-2rem)] overflow-y-auto hud-panel rounded-2xl p-4 text-xs flex flex-col gap-3 border border-amber-400/25">
+        <div class="flex items-center justify-between pb-2 border-b border-slate-700/60">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-100">Theme &amp; Style</h2>
+          </div>
+          <button id="btn-theme-close" class="btn-hud px-2 py-0.5 rounded text-[11px]">✕</button>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Presets</span>
+          <div class="grid grid-cols-2 gap-1.5" id="theme-presets">
+            <button data-preset="cyber" class="btn-hud py-1.5 rounded-lg text-[11px]">Cyber Slate</button>
+            <button data-preset="blueprint" class="btn-hud py-1.5 rounded-lg text-[11px]">Blueprint</button>
+            <button data-preset="ember" class="btn-hud py-1.5 rounded-lg text-[11px]">Ember Forge</button>
+            <button data-preset="matrix" class="btn-hud py-1.5 rounded-lg text-[11px]">Emerald Matrix</button>
+            <button data-preset="daylight" class="btn-hud py-1.5 rounded-lg text-[11px] col-span-2">Daylight Studio</button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5 pt-1 border-t border-slate-800">
+          <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Surface &amp; Pipe Colors</span>
+          <div id="theme-color-grid" class="grid grid-cols-2 gap-2"></div>
+        </div>
+
+        <div class="flex flex-col gap-2 pt-1 border-t border-slate-800">
+          <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Materials</span>
+          <label class="flex items-center justify-between gap-2">
+            <span class="text-slate-400">Tile Rough</span>
+            <input id="th-tile-rough" type="range" min="0.1" max="1.0" step="0.05" value="0.8" class="w-32 accent-sky-400" />
+            <span id="th-tile-rough-val" class="mono text-[10px] w-7 text-right">0.80</span>
+          </label>
+          <label class="flex items-center justify-between gap-2">
+            <span class="text-slate-400">Pipe Rough</span>
+            <input id="th-pipe-rough" type="range" min="0.05" max="1.0" step="0.05" value="0.38" class="w-32 accent-sky-400" />
+            <span id="th-pipe-rough-val" class="mono text-[10px] w-7 text-right">0.38</span>
+          </label>
+        </div>
+
+        <div class="flex gap-2 pt-2 border-t border-slate-800">
+          <button id="btn-theme-reset" class="btn-hud flex-1 py-1.5 rounded-lg text-[11px] text-rose-300">Reset Default</button>
+          <button id="btn-theme-done" class="flex-1 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950">Done</button>
+        </div>
+      </div>
+
+      <div id="gen-status" class="hidden fixed top-4 right-4 z-30 hud-panel rounded-lg px-3 py-1.5 text-[11px] mono text-sky-300 flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
+        <span id="gen-status-text">Searching...</span>
+      </div>
+      <div id="toast" class="fixed bottom-5 right-5 z-30 pointer-events-none opacity-0 transition-opacity duration-200 hud-panel rounded-lg px-3.5 py-2 text-xs text-slate-200"></div>
+    </main>
+  </div>
+
+  <script type="module" src="./js/editor.js"></script>
+</body>
+</html>

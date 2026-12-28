@@ -1,4 +1,4 @@
-// Unified graphical configuration object for Geodesic Net.
+// Unified graphical configuration object (ready for future settings dialog).
 export const GFX = {
   sphereRadius: 2.6,
   animDurationMs: 120,
@@ -13,7 +13,7 @@ export const GFX = {
     near: 0.1,
     far: 100,
     defaultZoom: 6.2,
-    minZoom: 4.1,
+    minZoom: 2.6,
     maxZoom: 10.5,
     zoomWheelSpeed: 0.0045,
     zoomLerp: 0.18,
@@ -27,10 +27,7 @@ export const GFX = {
     fill:    { color: 0x94a3b8, intensity: 0.25, pos: [-5, 3, 4] }
   },
   geometry: {
-    innerSphereOffset: 0.015,
-    innerSphereSegW: 40,
-    innerSphereSegH: 28,
-    innerShellOffsetFactor: 0.075,
+    innerShellOffsetFactor: 0.08,
     tileInset: 0.03,
     pipeRadiusFactor: 0.09,
     pipeLiftFactor: 0.06,
@@ -38,6 +35,9 @@ export const GFX = {
     hubScaleFactor: 1.15,
     hubSegW: 10,
     hubSegH: 8,
+    elbowScaleFactor: 1.0,
+    elbowSegW: 8,
+    elbowSegH: 6,
     puckCollarHeight: 0.45,
     puckCoreHeight: 0.55,
     puckSegments: 8,

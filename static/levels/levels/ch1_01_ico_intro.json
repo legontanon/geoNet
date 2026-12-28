@@ -1,0 +1,12 @@
+{
+  "id": "ch1_01_ico_intro",
+  "kind": "level",
+  "format": "net3_level_v2",
+  "title": "Chapter 1 \u00b7 First Spark",
+  "board": "ico_starter",
+  "shakeup": "gentle_intro",
+  "theme": "cyber_slate",
+  "diveAnim": "unscramble_reveal",
+  "endAnim": "power_wave_spin",
+  "logger": "campaign_full"
+}

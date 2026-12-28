@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Local dev server and JSONL telemetry collector for Geodesic Net."""
+"""Local dev server, JSONL telemetry collector, and Net3 Level Object Store + AI API."""
 
 import argparse
+import copy
 import json
 import mimetypes
+import queue
+import re
 import threading
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -13,12 +16,186 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT_DIR = Path(__file__).resolve().parent
 STATIC_DIR = ROOT_DIR / "static"
+LEVELS_DIR = STATIC_DIR / "levels"
 WRITE_LOCK = threading.Lock()
 MAX_PAYLOAD_BYTES = 5 * 1024 * 1024
 
+OBJECT_KINDS = {
+    "levels": "level",
+    "boards": "board",
+    "shakeups": "shakeup",
+    "themes": "theme",
+    "dive_anims": "diveAnim",
+    "end_anims": "endAnim",
+    "loggers": "logger",
+}
+
+LEVEL_SLOTS = {
+    "board": "boards",
+    "shakeup": "shakeups",
+    "theme": "themes",
+    "diveAnim": "dive_anims",
+    "endAnim": "end_anims",
+    "logger": "loggers",
+}
+
+VALID_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+
+# Thread-safe SSE subscriber registry for live AI preview
+SSE_LOCK = threading.Lock()
+SSE_CLIENTS: set[queue.Queue] = set()
+
+
+def broadcast_sse(event_payload: dict) -> int:
+    msg = f"data: {json.dumps(event_payload, separators=(',', ':'))}\n\n".encode("utf-8")
+    with SSE_LOCK:
+        dead = []
+        for q in SSE_CLIENTS:
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                dead.append(q)
+        for q in dead:
+            SSE_CLIENTS.discard(q)
+        return len(SSE_CLIENTS)
+
+
+def deep_merge(base: dict, patch: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def object_path(kind_plural: str, obj_id: str) -> Path:
+    return LEVELS_DIR / kind_plural / f"{obj_id}.json"
+
+
+def read_object(kind_plural: str, obj_id: str) -> dict | None:
+    p = object_path(kind_plural, obj_id)
+    if not p.exists():
+        return None
+    with WRITE_LOCK:
+        return json.loads(p.read_text(encoding="utf-8"))
+
+
+def write_object(kind_plural: str, obj_id: str, data: dict) -> dict:
+    payload = copy.deepcopy(data)
+    payload["id"] = obj_id
+    payload["kind"] = OBJECT_KINDS[kind_plural]
+    p = object_path(kind_plural, obj_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with WRITE_LOCK:
+        p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def resolve_slot(kind_plural: str, value, depth: int = 0) -> dict | None:
+    if value is None or depth > 6:
+        return None
+    if isinstance(value, str):
+        obj = read_object(kind_plural, value)
+        if obj is None:
+            raise KeyError(f"Referenced {kind_plural}/{value} not found")
+        if isinstance(obj.get("extends"), str):
+            base = resolve_slot(kind_plural, obj["extends"], depth + 1)
+            merged = deep_merge(base or {}, obj)
+            merged.pop("extends", None)
+            return merged
+        return obj
+    if isinstance(value, dict):
+        if isinstance(value.get("extends"), str):
+            base = resolve_slot(kind_plural, value["extends"], depth + 1)
+            merged = deep_merge(base or {}, value)
+            merged.pop("extends", None)
+            return merged
+        return copy.deepcopy(value)
+    raise ValueError(f"Invalid slot value for {kind_plural}")
+
+
+def resolve_level_spec(level_obj: dict) -> dict:
+    resolved = {
+        "id": level_obj.get("id", "inline_level"),
+        "kind": "level",
+        "format": "net3_level_v2",
+        "title": level_obj.get("title", level_obj.get("id", "Untitled Level")),
+    }
+    for slot_name, kind_plural in LEVEL_SLOTS.items():
+        if slot_name in level_obj and level_obj[slot_name] is not None:
+            resolved[slot_name] = resolve_slot(kind_plural, level_obj[slot_name])
+    return resolved
+
+
+def build_ai_schema() -> dict:
+    return {
+        "api_version": "net3_ai_v1",
+        "description": "Local AI interface for creating and modifying Net3 levels and their 6 modular objects.",
+        "object_kinds": list(OBJECT_KINDS.keys()),
+        "mesh_presets": [
+            "dodec_12", "ico_20", "pentakis_60",
+            "cube_54", "cube_96", "bevel_56", "bevel_98", "bevel_152",
+            "geo_80", "geo_180", "geo_320", "torus_144",
+            "tet_i_sq", "tet_o_sq", "tet_t_sq", "tet_l_sq", "tet_s_sq", "tet_y_sq",
+            "tet_i_bv", "tet_o_bv", "tet_t_bv", "tet_l_bv", "tet_s_bv", "tet_y_bv",
+        ],
+        "endpoints": {
+            "schema": "GET /api/ai/schema",
+            "list_objects": "GET /api/objects/{kind}",
+            "get_object": "GET /api/objects/{kind}/{id}",
+            "put_object": "PUT /api/objects/{kind}/{id}",
+            "patch_object": "PATCH /api/objects/{kind}/{id}",
+            "delete_object": "DELETE /api/objects/{kind}/{id}",
+            "resolve_level": "GET /api/levels/{id}/resolved",
+            "live_preview": "POST /api/ai/preview  (body: {\"levelId\": \"...\"} or {\"spec\": {...}})",
+            "sse_stream": "GET /api/events",
+        },
+        "schemas": {
+            "board": {
+                "fields": ["id", "meshId", "source"],
+                "source_types": {
+                    "seed": {"seed": "hex or string", "targetTier": "Any|Easy|Medium|Hard|Brutal"},
+                    "masks": {"solvedMasks": "int[]", "rootFace": "int"},
+                    "edges": {"edges": "[u, v][]", "rootFace": "int"},
+                },
+            },
+            "shakeup": {
+                "strategies": ["random_away", "bfs_ring", "exact_masks", "none"],
+                "fields": ["seed", "scrambleProb", "minRing", "keepRootSolved", "preLockedFaces", "initMasks"],
+            },
+            "theme": {
+                "fields": ["colors", "materials"],
+                "color_keys": [
+                    "bg", "innerCore", "tileUnpowered", "tilePowered", "tileLocked", "tileHoverTint",
+                    "pipeUnpowered", "pipePowered", "pipeLoop", "coreUnpowered", "corePowered",
+                    "coreLoop", "lockDot", "serverCore", "serverEmissive", "hexBtnIdle", "hexBtnHover",
+                ],
+                "material_keys": ["tileRoughness", "pipeRoughness"],
+            },
+            "diveAnim": {
+                "types": ["zoom_spin", "unscramble_reveal", "instant"],
+                "fields": ["durationMs", "startZoom", "endZoom", "spinRad", "previewSolvedMs"],
+            },
+            "endAnim": {
+                "types": ["power_wave", "celebrate_orbit", "none"],
+                "fields": ["durationMs", "waveSpeedMsPerRing", "orbitSpeed", "zoomOutDelta", "crystalPulseScale", "overlayDelayMs"],
+            },
+            "logger": {
+                "profiles": ["full", "summary_only", "silent"],
+                "fields": ["enabled", "endpoint", "profile", "captureEvents", "tags"],
+            },
+            "level": {
+                "slots": ["board", "shakeup", "theme", "diveAnim", "endAnim", "logger"],
+                "note": "Each slot accepts a string object ID, an inline object, or {\"extends\": \"<id>\", ...overrides}.",
+            },
+        },
+    }
+
 
 class GeodesicHandler(SimpleHTTPRequestHandler):
-    """Serves static/ assets and handles /api/telemetry endpoints."""
+    """Serves static/ assets, telemetry API, and Net3 Level Object Store + SSE API."""
 
     data_file: Path = ROOT_DIR / "data" / "geodesic_net_telemetry.jsonl"
 
@@ -27,6 +204,9 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         super().end_headers()
 
     def guess_type(self, path):
@@ -42,18 +222,96 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _read_json_body(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0 or length > MAX_PAYLOAD_BYTES:
+            raise ValueError("invalid_length")
+        raw = self.rfile.read(length)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Payload must be a JSON object")
+        return data
+
+    def _parse_object_route(self, path: str):
+        parts = [p for p in path.split("/") if p]
+        # /api/objects/<kind> or /api/objects/<kind>/<id>
+        if len(parts) in (3, 4) and parts[0] == "api" and parts[1] == "objects":
+            kind = parts[2]
+            if kind not in OBJECT_KINDS:
+                return None, None, "unknown_kind"
+            obj_id = parts[3] if len(parts) == 4 else None
+            if obj_id is not None and not VALID_ID_RE.match(obj_id):
+                return None, None, "invalid_id"
+            return kind, obj_id, None
+        return None, None, None
+
+    def do_OPTIONS(self):
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.end_headers()
+
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
 
         if path == "/api/health":
-            self._send_json(HTTPStatus.OK, {"ok": True, "file": str(self.data_file)})
+            self._send_json(HTTPStatus.OK, {"ok": True, "file": str(self.data_file), "levels_dir": str(LEVELS_DIR)})
             return
 
+        if path == "/api/ai/schema":
+            self._send_json(HTTPStatus.OK, build_ai_schema())
+            return
+
+        if path == "/api/events":
+            self._handle_sse()
+            return
+
+        # Resolved level endpoint: GET /api/levels/<id>/resolved
+        m_res = re.match(r"^/api/levels/([a-zA-Z0-9_-]+)/resolved$", path)
+        if m_res:
+            level_id = m_res.group(1)
+            obj = read_object("levels", level_id)
+            if obj is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "level_not_found"})
+                return
+            try:
+                resolved = resolve_level_spec(obj)
+                self._send_json(HTTPStatus.OK, resolved)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        # Object store GET
+        kind, obj_id, err = self._parse_object_route(path)
+        if err:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err})
+            return
+        if kind:
+            if obj_id is None:
+                folder = LEVELS_DIR / kind
+                items = []
+                if folder.exists():
+                    for f in sorted(folder.glob("*.json")):
+                        try:
+                            data = json.loads(f.read_text(encoding="utf-8"))
+                            items.append({
+                                "id": data.get("id", f.stem),
+                                "kind": data.get("kind", OBJECT_KINDS[kind]),
+                                "title": data.get("title") or data.get("meshId") or data.get("strategy") or data.get("type") or data.get("profile") or f.stem,
+                            })
+                        except Exception:
+                            pass
+                self._send_json(HTTPStatus.OK, {"kind": kind, "items": items})
+                return
+            obj = read_object(kind, obj_id)
+            if obj is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+            else:
+                self._send_json(HTTPStatus.OK, obj)
+            return
+
+        # Telemetry GET endpoints
         if path == "/api/telemetry/summary":
-            solved = 0
-            abandoned = 0
-            total = 0
+            solved = abandoned = total = 0
             if self.data_file.exists():
                 with WRITE_LOCK, self.data_file.open("r", encoding="utf-8") as f:
                     for line in f:
@@ -62,17 +320,14 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                             continue
                         total += 1
                         try:
-                            outcome = json.loads(line).get("outcome")
-                            if outcome == "solved":
+                            out = json.loads(line).get("outcome")
+                            if out == "solved":
                                 solved += 1
-                            elif outcome == "abandoned":
+                            elif out == "abandoned":
                                 abandoned += 1
                         except json.JSONDecodeError:
                             pass
-            self._send_json(
-                HTTPStatus.OK,
-                {"total": total, "solved": solved, "abandoned": abandoned},
-            )
+            self._send_json(HTTPStatus.OK, {"total": total, "solved": solved, "abandoned": abandoned})
             return
 
         if path == "/api/telemetry/runs":
@@ -121,9 +376,8 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
             return
 
         if path == "/api/telemetry/download":
-            if not self.data_file.exists():
-                body = b""
-            else:
+            body = b""
+            if self.data_file.exists():
                 with WRITE_LOCK:
                     body = self.data_file.read_bytes()
             self.send_response(HTTPStatus.OK)
@@ -136,56 +390,134 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
 
         super().do_GET()
 
+    def _handle_sse(self):
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+
+        q: queue.Queue = queue.Queue(maxsize=32)
+        with SSE_LOCK:
+            SSE_CLIENTS.add(q)
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    msg = q.get(timeout=20.0)
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            with SSE_LOCK:
+                SSE_CLIENTS.discard(q)
+
     def do_POST(self):
-        if self.path != "/api/telemetry":
-            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+        path = urlparse(self.path).path
+
+        if path == "/api/ai/preview":
+            try:
+                body = self._read_json_body()
+                if "levelId" in body:
+                    level_id = str(body["levelId"])
+                    obj = read_object("levels", level_id)
+                    if obj is None:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "level_not_found"})
+                        return
+                    resolved = resolve_level_spec(obj)
+                elif isinstance(body.get("spec"), dict):
+                    resolved = resolve_level_spec(body["spec"])
+                else:
+                    raise ValueError("Provide levelId or spec")
+                clients = broadcast_sse({"type": "preview", "spec": resolved})
+                self._send_json(HTTPStatus.OK, {"ok": True, "clients": clients, "levelId": resolved.get("id")})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
+        if path == "/api/telemetry":
+            try:
+                record = self._read_json_body()
+                record.setdefault("received_at", datetime.now(timezone.utc).isoformat())
+                line = json.dumps(record, separators=(",", ":")) + "\n"
+                self.data_file.parent.mkdir(parents=True, exist_ok=True)
+                with WRITE_LOCK, self.data_file.open("a", encoding="utf-8") as f:
+                    f.write(line)
+                self._send_json(HTTPStatus.OK, {"ok": True, "bytes": len(line)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        kind, obj_id, err = self._parse_object_route(path)
+        if err or not kind or not obj_id:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "invalid_route"})
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > MAX_PAYLOAD_BYTES:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_length"}
-                )
-                return
-
-            raw = self.rfile.read(length)
-            record = json.loads(raw.decode("utf-8"))
-            if not isinstance(record, dict):
-                raise ValueError("Payload must be a JSON object")
-
-            record.setdefault("received_at", datetime.now(timezone.utc).isoformat())
-            line = json.dumps(record, separators=(",", ":")) + "\n"
-
-            self.data_file.parent.mkdir(parents=True, exist_ok=True)
-            with WRITE_LOCK, self.data_file.open("a", encoding="utf-8") as f:
-                f.write(line)
-
-            self._send_json(HTTPStatus.OK, {"ok": True, "bytes": len(line)})
+            body = self._read_json_body()
+            saved = write_object(kind, obj_id, body)
+            self._send_json(HTTPStatus.OK, {"ok": True, "object": saved})
         except Exception as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
 
+    def do_PATCH(self):
+        path = urlparse(self.path).path
+        kind, obj_id, err = self._parse_object_route(path)
+        if err or not kind or not obj_id:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "invalid_route"})
+            return
+        existing = read_object(kind, obj_id)
+        if existing is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+            return
+        try:
+            patch = self._read_json_body()
+            merged = deep_merge(existing, patch)
+            saved = write_object(kind, obj_id, merged)
+            self._send_json(HTTPStatus.OK, {"ok": True, "object": saved})
+        except Exception as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        kind, obj_id, err = self._parse_object_route(path)
+        if err or not kind or not obj_id:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "invalid_route"})
+            return
+        p = object_path(kind, obj_id)
+        if not p.exists():
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+            return
+        with WRITE_LOCK:
+            p.unlink()
+        self._send_json(HTTPStatus.OK, {"ok": True, "deleted": f"{kind}/{obj_id}"})
+
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Geodesic Net local server and JSONL telemetry collector"
-    )
+    parser = argparse.ArgumentParser(description="Net3 server, telemetry collector, and AI level API")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument(
-        "--data",
-        default=str(ROOT_DIR / "data" / "geodesic_net_telemetry.jsonl"),
-    )
+    parser.add_argument("--data", default=str(ROOT_DIR / "data" / "geodesic_net_telemetry.jsonl"))
     args = parser.parse_args()
 
     mimetypes.add_type("application/javascript", ".js")
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    LEVELS_DIR.mkdir(parents=True, exist_ok=True)
     GeodesicHandler.data_file = Path(args.data)
     GeodesicHandler.data_file.parent.mkdir(parents=True, exist_ok=True)
 
     server = ThreadingHTTPServer((args.host, args.port), GeodesicHandler)
-    print(f"Geodesic Net running at http://{args.host}:{args.port}")
-    print(f"Telemetry JSONL -> {GeodesicHandler.data_file}")
+    server.daemon_threads = True
+    print(f"Net3 running at http://{args.host}:{args.port}")
+    print(f"AI Schema -> http://{args.host}:{args.port}/api/ai/schema")
+    print(f"Telemetry -> {GeodesicHandler.data_file}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,0 +1,10 @@
+{
+  "id": "bevel_cube_med",
+  "kind": "board",
+  "meshId": "bevel_98",
+  "source": {
+    "type": "seed",
+    "seed": "0xbe7e1098",
+    "targetTier": "Medium"
+  }
+}

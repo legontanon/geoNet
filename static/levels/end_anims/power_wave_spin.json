@@ -1,0 +1,11 @@
+{
+  "id": "power_wave_spin",
+  "kind": "endAnim",
+  "type": "power_wave",
+  "durationMs": 1500,
+  "waveSpeedMsPerRing": 75,
+  "orbitSpeed": 0.85,
+  "zoomOutDelta": 0.85,
+  "crystalPulseScale": 1.38,
+  "overlayDelayMs": 1200
+}

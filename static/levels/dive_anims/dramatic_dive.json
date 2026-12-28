@@ -1,0 +1,10 @@
+{
+  "id": "dramatic_dive",
+  "kind": "diveAnim",
+  "type": "zoom_spin",
+  "durationMs": 950,
+  "startZoom": 13.0,
+  "endZoom": 6.2,
+  "spinRad": 1.35,
+  "previewSolvedMs": 0
+}

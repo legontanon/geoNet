@@ -1,37 +1,67 @@
-// Generic BufferGeometry -> Net3 topology builder + procedural polyhedra & torus presets.
+// Generic mixed-polygon (triangles, quads, pentagons, hexagons) Net3 topology builder & presets.
 
-export const MESH_PRESETS = {
-  ico_20:    { id: 'ico_20',    label: 'Icosahedron (20)', type: 'geodesic', n: 1 },
-  cube_48:   { id: 'cube_48',   label: 'Cube (48)',        type: 'cube',     segs: 2 },
-  geo_80:    { id: 'geo_80',    label: 'Geodesic (80)',    type: 'geodesic', n: 2 },
-  torus_144: { id: 'torus_144', label: 'Torus (144)',      type: 'torus',    radialSegs: 6, tubularSegs: 12 },
-  geo_180:   { id: 'geo_180',   label: 'Geodesic (180)',   type: 'geodesic', n: 3 },
-  geo_320:   { id: 'geo_320',   label: 'Geodesic (320)',   type: 'geodesic', n: 4 }
+export const TETROMINO_VOXELS = {
+  I: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]],
+  O: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+  T: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [1, 1, 0]],
+  L: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0]],
+  S: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 1, 0]],
+  Tripod: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
 };
 
-/**
- * Convert any triangulated THREE.BufferGeometry into a Net3 face-edge topology.
- * Normalizes the mesh to unit bounding radius centered at (0, 0, 0), welds shared
- * vertices, computes smooth outward vertex normals, and detects degree-6 vertices.
- */
-export function meshToTopology(geometry, opts = {}) {
-  const { forceConvexOutward = false, weldPrecision = 1e4 } = opts;
-  const posAttr = geometry.attributes.position;
-  const indexAttr = geometry.index;
+export const MESH_PRESETS = {
+  dodec_12:    { id: 'dodec_12',    label: 'Dodecahedron (12 pent)',          type: 'dodecahedron' },
+  ico_20:      { id: 'ico_20',      label: 'Icosahedron (20 tri)',            type: 'geodesic', n: 1 },
+  pentakis_60: { id: 'pentakis_60', label: 'Pentakis Dodecahedron (60 tri)',  type: 'pentakis' },
+  cube_54:     { id: 'cube_54',     label: 'Square Cube 3x3 (54 quad)',       type: 'quad_cube', segs: 3 },
+  cube_96:     { id: 'cube_96',     label: 'Square Cube 4x4 (96 quad)',       type: 'quad_cube', segs: 4 },
+  bevel_56:    { id: 'bevel_56',    label: 'Beveled Cube (48q + 8t)',         type: 'bevel_cube', m: 2 },
+  geo_80:      { id: 'geo_80',      label: 'Geodesic (80 tri)',               type: 'geodesic', n: 2 },
+  bevel_98:    { id: 'bevel_98',    label: 'Beveled Cube (90q + 8t)',         type: 'bevel_cube', m: 3 },
+  bevel_152:   { id: 'bevel_152',   label: 'Beveled Cube (144q + 8t)',        type: 'bevel_cube', m: 4 },
+  geo_180:     { id: 'geo_180',     label: 'Geodesic (180 tri)',              type: 'geodesic', n: 3 },
+  geo_320:     { id: 'geo_320',     label: 'Geodesic (320 tri)',              type: 'geodesic', n: 4 },
+  torus_144:   { id: 'torus_144',   label: 'Torus (144 tri)',                 type: 'torus', radialSegs: 6, tubularSegs: 12 },
+  tet_i_sq:    { id: 'tet_i_sq',    label: 'Tetris I — Square (162)',         type: 'voxel_sq', shape: 'I', sub: 3 },
+  tet_o_sq:    { id: 'tet_o_sq',    label: 'Tetris O — Square (144)',         type: 'voxel_sq', shape: 'O', sub: 3 },
+  tet_t_sq:    { id: 'tet_t_sq',    label: 'Tetris T — Square (162)',         type: 'voxel_sq', shape: 'T', sub: 3 },
+  tet_l_sq:    { id: 'tet_l_sq',    label: 'Tetris L — Square (162)',         type: 'voxel_sq', shape: 'L', sub: 3 },
+  tet_s_sq:    { id: 'tet_s_sq',    label: 'Tetris S — Square (162)',         type: 'voxel_sq', shape: 'S', sub: 3 },
+  tet_y_sq:    { id: 'tet_y_sq',    label: 'Tetris Tripod 3D — Square (162)', type: 'voxel_sq', shape: 'Tripod', sub: 3 },
+  tet_i_bv:    { id: 'tet_i_bv',    label: 'Tetris I — Beveled (74)',         type: 'voxel_bv', shape: 'I', sub: 1 },
+  tet_o_bv:    { id: 'tet_o_bv',    label: 'Tetris O — Beveled (66)',         type: 'voxel_bv', shape: 'O', sub: 1 },
+  tet_t_bv:    { id: 'tet_t_bv',    label: 'Tetris T — Beveled (78)',         type: 'voxel_bv', shape: 'T', sub: 1 },
+  tet_l_bv:    { id: 'tet_l_bv',    label: 'Tetris L — Beveled (76)',         type: 'voxel_bv', shape: 'L', sub: 1 },
+  tet_s_bv:    { id: 'tet_s_bv',    label: 'Tetris S — Beveled (78)',         type: 'voxel_bv', shape: 'S', sub: 1 },
+  tet_y_bv:    { id: 'tet_y_bv',    label: 'Tetris Tripod 3D — Beveled (77)', type: 'voxel_bv', shape: 'Tripod', sub: 1 }
+};
 
-  // Compute bounding sphere to center and normalize to unit radius
-  geometry.computeBoundingSphere();
-  const center = geometry.boundingSphere ? geometry.boundingSphere.center.clone() : new THREE.Vector3();
-  const radius = (geometry.boundingSphere && geometry.boundingSphere.radius > 1e-6)
-    ? geometry.boundingSphere.radius
-    : 1.0;
+export function buildPolygonTopology(rawPolygons, opts = {}) {
+  const { forceConvexOutward = false, weldPrecision = 1e4 } = opts;
+
+  const box = new THREE.Box3();
+  for (let i = 0; i < rawPolygons.length; i++) {
+    const poly = rawPolygons[i];
+    for (let j = 0; j < poly.length; j++) box.expandByPoint(poly[j]);
+  }
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+
+  let maxR = 1e-6;
+  for (let i = 0; i < rawPolygons.length; i++) {
+    const poly = rawPolygons[i];
+    for (let j = 0; j < poly.length; j++) {
+      const d = poly[j].distanceTo(center);
+      if (d > maxR) maxR = d;
+    }
+  }
 
   const vertices = [];
   const vertMap = new Map();
   const tmpP = new THREE.Vector3();
 
-  function getWeldedVertex(rawIdx) {
-    tmpP.fromBufferAttribute(posAttr, rawIdx).sub(center).divideScalar(radius);
+  function getWeldedVertex(vec) {
+    tmpP.copy(vec).sub(center).divideScalar(maxR);
     const key = `${Math.round(tmpP.x * weldPrecision)},${Math.round(tmpP.y * weldPrecision)},${Math.round(tmpP.z * weldPrecision)}`;
     let idx = vertMap.get(key);
     if (idx === undefined) {
@@ -42,19 +72,20 @@ export function meshToTopology(geometry, opts = {}) {
     return idx;
   }
 
-  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
   const faces = [];
-
-  for (let t = 0; t < triCount; t++) {
-    const a = indexAttr ? indexAttr.getX(t * 3)     : t * 3;
-    const b = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
-    const c = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
-    const v0 = getWeldedVertex(a);
-    const v1 = getWeldedVertex(b);
-    const v2 = getWeldedVertex(c);
-    // Skip degenerate sliver triangles collapsed by welding
-    if (v0 === v1 || v1 === v2 || v2 === v0) continue;
-    faces.push([v0, v1, v2]);
+  for (let i = 0; i < rawPolygons.length; i++) {
+    const poly = rawPolygons[i];
+    const indices = [];
+    for (let j = 0; j < poly.length; j++) {
+      const vi = getWeldedVertex(poly[j]);
+      if (indices.length === 0 || indices[indices.length - 1] !== vi) {
+        indices.push(vi);
+      }
+    }
+    if (indices.length > 1 && indices[indices.length - 1] === indices[0]) {
+      indices.pop();
+    }
+    if (indices.length >= 3) faces.push(indices);
   }
 
   const tmpE1 = new THREE.Vector3();
@@ -64,26 +95,33 @@ export function meshToTopology(geometry, opts = {}) {
 
   if (forceConvexOutward) {
     for (let f = 0; f < faces.length; f++) {
-      const [v0, v1, v2] = faces[f];
-      tmpE1.subVectors(vertices[v1], vertices[v0]);
-      tmpE2.subVectors(vertices[v2], vertices[v0]);
+      const fv = faces[f];
+      tmpCent.set(0, 0, 0);
+      for (let k = 0; k < fv.length; k++) tmpCent.add(vertices[fv[k]]);
+      tmpCent.divideScalar(fv.length);
+      tmpE1.subVectors(vertices[fv[1]], vertices[fv[0]]);
+      tmpE2.subVectors(vertices[fv[2]], vertices[fv[0]]);
       tmpCross.crossVectors(tmpE1, tmpE2);
-      tmpCent.copy(vertices[v0]).add(vertices[v1]).add(vertices[v2]);
-      if (tmpCross.dot(tmpCent) < 0) faces[f] = [v0, v2, v1];
+      if (tmpCross.dot(tmpCent) < 0) fv.reverse();
     }
   }
 
   const N = faces.length;
-  const faceEdges = Array.from({ length: N }, () => [-1, -1, -1]);
+  const faceSides = new Uint8Array(N);
+  const faceEdges = new Array(N);
   const edgeFaces = [];
   const edgeLocalIdx = [];
   const edgeKeyMap = new Map();
 
   for (let f = 0; f < N; f++) {
     const fv = faces[f];
-    for (let local = 0; local < 3; local++) {
+    const sides = fv.length;
+    faceSides[f] = sides;
+    faceEdges[f] = new Array(sides).fill(-1);
+
+    for (let local = 0; local < sides; local++) {
       const u = fv[local];
-      const v = fv[(local + 1) % 3];
+      const v = fv[(local + 1) % sides];
       const key = u < v ? `${u}_${v}` : `${v}_${u}`;
       let e = edgeKeyMap.get(key);
       if (e === undefined) {
@@ -102,25 +140,25 @@ export function meshToTopology(geometry, opts = {}) {
   const M = edgeFaces.length;
   const faceAdj = Array.from({ length: N }, (_, f) => {
     const neighbors = [];
-    for (let k = 0; k < 3; k++) {
-      const e = faceEdges[f][k];
+    const fe = faceEdges[f];
+    for (let k = 0; k < fe.length; k++) {
+      const e = fe[k];
       const other = edgeFaces[e][0] === f ? edgeFaces[e][1] : edgeFaces[e][0];
       if (other !== -1) neighbors.push(other);
     }
     return neighbors;
   });
 
-  // Compute smooth outward vertex normals and incident face lists
   const vertexFaces = Array.from({ length: vertices.length }, () => []);
   const vertexNormals = Array.from({ length: vertices.length }, () => new THREE.Vector3());
 
   for (let f = 0; f < N; f++) {
-    const [v0, v1, v2] = faces[f];
-    tmpE1.subVectors(vertices[v1], vertices[v0]);
-    tmpE2.subVectors(vertices[v2], vertices[v0]);
+    const fv = faces[f];
+    tmpE1.subVectors(vertices[fv[1]], vertices[fv[0]]);
+    tmpE2.subVectors(vertices[fv[2]], vertices[fv[0]]);
     tmpCross.crossVectors(tmpE1, tmpE2).normalize();
-    for (let corner = 0; corner < 3; corner++) {
-      const vi = faces[f][corner];
+    for (let corner = 0; corner < fv.length; corner++) {
+      const vi = fv[corner];
       vertexFaces[vi].push({ faceId: f, corner });
       vertexNormals[vi].add(tmpCross);
     }
@@ -130,35 +168,49 @@ export function meshToTopology(geometry, opts = {}) {
     else vertexNormals[v].copy(vertices[v]).normalize();
   }
 
-  // Degree-6 vertices (where 6 triangles meet) receive interactive hex-flip buttons
   const hexVertices = [];
   const faceHexButtons = Array.from({ length: N }, () => []);
   for (let v = 0; v < vertices.length; v++) {
-    if (vertexFaces[v].length === 6) {
+    const inc = vertexFaces[v];
+    if (inc.length === 6 && inc.every(entry => faceSides[entry.faceId] === 3)) {
       const hexIdx = hexVertices.length;
       hexVertices.push(v);
-      for (const entry of vertexFaces[v]) {
-        faceHexButtons[entry.faceId].push(hexIdx);
-      }
+      for (const entry of inc) faceHexButtons[entry.faceId].push(hexIdx);
     }
   }
 
   return {
-    N, M, vertices, vertexNormals, faces, faceEdges, edgeFaces, edgeLocalIdx,
+    N, M, vertices, vertexNormals, faces, faceSides, faceEdges, edgeFaces, edgeLocalIdx,
     faceAdj, vertexFaces, hexVertices, faceHexButtons
   };
 }
 
-export function buildGeodesicTopology(n) {
+export function meshToTopology(geometry, opts = {}) {
+  const posAttr = geometry.attributes.position;
+  const indexAttr = geometry.index;
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+  const rawPolygons = [];
+
+  for (let t = 0; t < triCount; t++) {
+    const a = indexAttr ? indexAttr.getX(t * 3)     : t * 3;
+    const b = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const c = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+    rawPolygons.push([
+      new THREE.Vector3().fromBufferAttribute(posAttr, a),
+      new THREE.Vector3().fromBufferAttribute(posAttr, b),
+      new THREE.Vector3().fromBufferAttribute(posAttr, c)
+    ]);
+  }
+  return buildPolygonTopology(rawPolygons, opts);
+}
+
+function getIcosahedronBase() {
   const phi = (1 + Math.sqrt(5)) / 2;
   const rawVerts = [
     [-1,  phi, 0], [ 1,  phi, 0], [-1, -phi, 0], [ 1, -phi, 0],
     [ 0, -1,  phi], [ 0,  1,  phi], [ 0, -1, -phi], [ 0,  1, -phi],
     [ phi, 0, -1], [ phi, 0,  1], [-phi, 0, -1], [-phi, 0,  1]
-  ].map(v => {
-    const len = Math.hypot(v[0], v[1], v[2]);
-    return new THREE.Vector3(v[0] / len, v[1] / len, v[2] / len);
-  });
+  ].map(v => new THREE.Vector3(v[0], v[1], v[2]).normalize());
 
   const icoFaces = [
     [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
@@ -166,8 +218,63 @@ export function buildGeodesicTopology(n) {
     [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
     [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
   ];
+  return { rawVerts, icoFaces };
+}
 
-  const pos = [];
+function buildDodecahedronPentagons() {
+  const { rawVerts: icoVerts, icoFaces } = getIcosahedronBase();
+  // Dual of the icosahedron: 20 face centroids -> 20 dodecahedron vertices
+  const dodecVerts = icoFaces.map(([a, b, c]) =>
+    new THREE.Vector3().add(icoVerts[a]).add(icoVerts[b]).add(icoVerts[c]).normalize()
+  );
+
+  // Each of the 12 icosahedron vertices becomes 1 regular pentagon face (CCW outward)
+  const pentagons = [];
+  for (let iv = 0; iv < 12; iv++) {
+    const axis = icoVerts[iv];
+    const ref = Math.abs(axis.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const tx = new THREE.Vector3().crossVectors(ref, axis).normalize();
+    const ty = new THREE.Vector3().crossVectors(axis, tx).normalize();
+
+    const ring = [];
+    for (let f = 0; f < 20; f++) {
+      if (icoFaces[f].includes(iv)) {
+        const p = dodecVerts[f];
+        ring.push({ p, ang: Math.atan2(p.dot(ty), p.dot(tx)) });
+      }
+    }
+    ring.sort((a, b) => a.ang - b.ang);
+    pentagons.push({ apex: axis.clone(), verts: ring.map(r => r.p.clone()) });
+  }
+  return pentagons;
+}
+
+export function buildDodecahedronTopology() {
+  const pentagons = buildDodecahedronPentagons();
+  const rawPolygons = pentagons.map(p => p.verts);
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e4 });
+}
+
+/**
+ * Pentakis Dodecahedron (60 triangles):
+ * Stars each of the 12 dodecahedron pentagons with a center vertex on the unit sphere.
+ * All 20 original dodecahedron vertices become degree-6 (automatic Hex Flip buttons).
+ */
+export function buildPentakisDodecahedronTopology(apexScale = 1.0) {
+  const pentagons = buildDodecahedronPentagons();
+  const rawPolygons = [];
+  for (const { apex, verts } of pentagons) {
+    const centerV = apex.clone().multiplyScalar(apexScale);
+    for (let k = 0; k < 5; k++) {
+      rawPolygons.push([centerV.clone(), verts[k].clone(), verts[(k + 1) % 5].clone()]);
+    }
+  }
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e4 });
+}
+
+export function buildGeodesicTopology(n) {
+  const { rawVerts, icoFaces } = getIcosahedronBase();
+  const rawPolygons = [];
   for (const [a, b, c] of icoFaces) {
     const va = rawVerts[a], vb = rawVerts[b], vc = rawVerts[c];
     const grid = [];
@@ -184,28 +291,110 @@ export function buildGeodesicTopology(n) {
     }
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < n - i; j++) {
-        const p0 = grid[i][j], p1 = grid[i + 1][j], p2 = grid[i][j + 1];
-        pos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
+        rawPolygons.push([grid[i][j], grid[i + 1][j], grid[i][j + 1]]);
         if (i + j < n - 1) {
-          const q0 = grid[i + 1][j], q1 = grid[i + 1][j + 1], q2 = grid[i][j + 1];
-          pos.push(q0.x, q0.y, q0.z, q1.x, q1.y, q1.z, q2.x, q2.y, q2.z);
+          rawPolygons.push([grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
         }
       }
     }
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const topo = meshToTopology(geo, { forceConvexOutward: true, weldPrecision: 1e5 });
-  geo.dispose();
-  return topo;
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e5 });
 }
 
-export function buildCubeTopology(segs = 2) {
-  const geo = new THREE.BoxGeometry(2, 2, 2, segs, segs, segs);
-  const topo = meshToTopology(geo, { forceConvexOutward: true, weldPrecision: 1e4 });
-  geo.dispose();
-  return topo;
+const CUBE_FACE_BASES = [
+  { n: [ 0,  0,  1], u: [ 1,  0,  0], v: [ 0,  1,  0] },
+  { n: [ 0,  0, -1], u: [-1,  0,  0], v: [ 0,  1,  0] },
+  { n: [ 1,  0,  0], u: [ 0,  0, -1], v: [ 0,  1,  0] },
+  { n: [-1,  0,  0], u: [ 0,  0,  1], v: [ 0,  1,  0] },
+  { n: [ 0,  1,  0], u: [ 1,  0,  0], v: [ 0,  0, -1] },
+  { n: [ 0, -1,  0], u: [ 1,  0,  0], v: [ 0,  0,  1] }
+];
+
+export function buildQuadCubeTopology(segs = 3) {
+  const a = segs / 2;
+  const rawPolygons = [];
+
+  for (const basis of CUBE_FACE_BASES) {
+    const nv = new THREE.Vector3(...basis.n);
+    const uv = new THREE.Vector3(...basis.u);
+    const vv = new THREE.Vector3(...basis.v);
+    const pt = (i, j) => new THREE.Vector3()
+      .addScaledVector(nv, a)
+      .addScaledVector(uv, -a + i)
+      .addScaledVector(vv, -a + j);
+
+    for (let i = 0; i < segs; i++) {
+      for (let j = 0; j < segs; j++) {
+        rawPolygons.push([pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)]);
+      }
+    }
+  }
+
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e4 });
+}
+
+export function buildBeveledCubeTopology(m = 3) {
+  const a = m / 2;
+  const H = a + Math.SQRT1_2;
+  const rawPolygons = [];
+
+  for (const basis of CUBE_FACE_BASES) {
+    const nv = new THREE.Vector3(...basis.n);
+    const uv = new THREE.Vector3(...basis.u);
+    const vv = new THREE.Vector3(...basis.v);
+    const pt = (i, j) => new THREE.Vector3()
+      .addScaledVector(nv, H)
+      .addScaledVector(uv, -a + i)
+      .addScaledVector(vv, -a + j);
+
+    for (let i = 0; i < m; i++) {
+      for (let j = 0; j < m; j++) {
+        rawPolygons.push([pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)]);
+      }
+    }
+  }
+
+  for (const s1 of [-1, 1]) {
+    for (const s2 of [-1, 1]) {
+      for (let i = 0; i < m; i++) {
+        const t0 = -a + i;
+        const t1 = -a + i + 1;
+        rawPolygons.push([
+          new THREE.Vector3(s1 * H, s2 * a, t0),
+          new THREE.Vector3(s1 * a, s2 * H, t0),
+          new THREE.Vector3(s1 * a, s2 * H, t1),
+          new THREE.Vector3(s1 * H, s2 * a, t1)
+        ]);
+        rawPolygons.push([
+          new THREE.Vector3(t0, s1 * H, s2 * a),
+          new THREE.Vector3(t0, s1 * a, s2 * H),
+          new THREE.Vector3(t1, s1 * a, s2 * H),
+          new THREE.Vector3(t1, s1 * H, s2 * a)
+        ]);
+        rawPolygons.push([
+          new THREE.Vector3(s2 * a, t0, s1 * H),
+          new THREE.Vector3(s2 * H, t0, s1 * a),
+          new THREE.Vector3(s2 * H, t1, s1 * a),
+          new THREE.Vector3(s2 * a, t1, s1 * H)
+        ]);
+      }
+    }
+  }
+
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        rawPolygons.push([
+          new THREE.Vector3(sx * H, sy * a, sz * a),
+          new THREE.Vector3(sx * a, sy * H, sz * a),
+          new THREE.Vector3(sx * a, sy * a, sz * H)
+        ]);
+      }
+    }
+  }
+
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e4 });
 }
 
 export function buildTorusTopology(radialSegs = 6, tubularSegs = 12) {
@@ -215,11 +404,179 @@ export function buildTorusTopology(radialSegs = 6, tubularSegs = 12) {
   return topo;
 }
 
+function buildVoxelSurfaceQuads(voxels, sub = 4) {
+  const occupied = new Set(voxels.map(v => `${v[0]},${v[1]},${v[2]}`));
+  const rawQuads = [];
+  const step = 1 / sub;
+
+  for (const [vx, vy, vz] of voxels) {
+    for (const basis of CUBE_FACE_BASES) {
+      const nx = vx + basis.n[0];
+      const ny = vy + basis.n[1];
+      const nz = vz + basis.n[2];
+      if (occupied.has(`${nx},${ny},${nz}`)) continue;
+
+      const nv = new THREE.Vector3(...basis.n);
+      const uv = new THREE.Vector3(...basis.u);
+      const vv = new THREE.Vector3(...basis.v);
+      const faceCenter = new THREE.Vector3(vx + 0.5, vy + 0.5, vz + 0.5).addScaledVector(nv, 0.5);
+
+      const pt = (i, j) => faceCenter.clone()
+        .addScaledVector(uv, -0.5 + i * step)
+        .addScaledVector(vv, -0.5 + j * step);
+
+      for (let i = 0; i < sub; i++) {
+        for (let j = 0; j < sub; j++) {
+          rawQuads.push([pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)]);
+        }
+      }
+    }
+  }
+  return rawQuads;
+}
+
+export function buildVoxelTopology(voxels, sub = 4) {
+  const rawQuads = buildVoxelSurfaceQuads(voxels, sub);
+  return buildPolygonTopology(rawQuads, { forceConvexOutward: false, weldPrecision: 1e4 });
+}
+
+export function buildBeveledVoxelTopology(voxels, sub = 2, inset = 0.25) {
+  const rawQuads = buildVoxelSurfaceQuads(voxels, sub);
+  const verts = [];
+  const vertMap = new Map();
+  const getV = (p) => {
+    const key = `${Math.round(p.x * 1e4)},${Math.round(p.y * 1e4)},${Math.round(p.z * 1e4)}`;
+    let idx = vertMap.get(key);
+    if (idx === undefined) {
+      idx = verts.length;
+      verts.push(p.clone());
+      vertMap.set(key, idx);
+    }
+    return idx;
+  };
+
+  const faces = rawQuads.map(q => q.map(getV));
+  const F = faces.length;
+  const V = verts.length;
+  const faceNormals = new Array(F);
+  const fp = new Array(F);
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const rawPolygons = [];
+
+  for (let f = 0; f < F; f++) {
+    const fv = faces[f];
+    const p0 = verts[fv[0]], p1 = verts[fv[1]], p2 = verts[fv[2]], p3 = verts[fv[3]];
+    e1.subVectors(p1, p0);
+    e2.subVectors(p2, p0);
+    faceNormals[f] = new THREE.Vector3().crossVectors(e1, e2).normalize();
+
+    const cent = new THREE.Vector3().add(p0).add(p1).add(p2).add(p3).multiplyScalar(0.25);
+    const pts = fv.map(vi => verts[vi].clone().lerp(cent, inset * 2));
+    fp[f] = pts;
+    rawPolygons.push([pts[0], pts[1], pts[2], pts[3]]);
+  }
+
+  const halfEdge = new Map();
+  const vertStartFace = new Array(V).fill(null);
+
+  for (let f = 0; f < F; f++) {
+    const fv = faces[f];
+    for (let k = 0; k < 4; k++) {
+      const u = fv[k];
+      const v = fv[(k + 1) % 4];
+      halfEdge.set(`${u}_${v}`, { f, local: k });
+      if (!vertStartFace[u]) vertStartFace[u] = { f, local: k };
+    }
+  }
+
+  for (let f = 0; f < F; f++) {
+    const fv = faces[f];
+    for (let k = 0; k < 4; k++) {
+      const u = fv[k];
+      const v = fv[(k + 1) % 4];
+      if (u >= v) continue;
+      const twin = halfEdge.get(`${v}_${u}`);
+      if (!twin) continue;
+      const a0 = fp[f][k];
+      const a1 = fp[f][(k + 1) % 4];
+      const b0 = fp[twin.f][twin.local];
+      const b1 = fp[twin.f][(twin.local + 1) % 4];
+      rawPolygons.push([a1, a0, b1, b0]);
+    }
+  }
+
+  for (let v = 0; v < V; v++) {
+    const start = vertStartFace[v];
+    if (!start) continue;
+
+    const ringFaces = [];
+    const ringPts = [];
+    let curF = start.f;
+    let curK = start.local;
+    let guard = 0;
+
+    while (guard++ < 12) {
+      ringFaces.push(curF);
+      ringPts.push(fp[curF][curK]);
+      const prevV = faces[curF][(curK + 3) % 4];
+      const next = halfEdge.get(`${v}_${prevV}`);
+      if (!next || next.f === start.f) break;
+      curF = next.f;
+      curK = next.local;
+    }
+
+    const d = ringPts.length;
+    if (d === 3 || d === 4) {
+      rawPolygons.push(ringPts);
+    } else if (d === 5) {
+      let midIdx = -1;
+      for (let i = 0; i < 5; i++) {
+        const nPrev = faceNormals[ringFaces[(i + 4) % 5]];
+        const nCur  = faceNormals[ringFaces[i]];
+        const nNext = faceNormals[ringFaces[(i + 1) % 5]];
+        if (nCur.dot(nPrev) > 0.99 && nCur.dot(nNext) > 0.99) {
+          midIdx = i;
+          break;
+        }
+      }
+      if (midIdx !== -1) {
+        const iPrev  = (midIdx + 4) % 5;
+        const iNext  = (midIdx + 1) % 5;
+        const iSide1 = (midIdx + 2) % 5;
+        const iSide2 = (midIdx + 3) % 5;
+        rawPolygons.push([ringPts[iPrev], ringPts[midIdx], ringPts[iNext]]);
+        rawPolygons.push([ringPts[iNext], ringPts[iSide1], ringPts[iSide2], ringPts[iPrev]]);
+      } else {
+        rawPolygons.push(ringPts);
+      }
+    } else if (d === 6) {
+      rawPolygons.push(ringPts);
+    } else if (d > 6) {
+      for (let i = 1; i < d - 1; i++) {
+        rawPolygons.push([ringPts[0], ringPts[i], ringPts[i + 1]]);
+      }
+    }
+  }
+
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e4 });
+}
+
 export function buildTopologyByPreset(presetId = 'geo_180') {
   const preset = MESH_PRESETS[presetId] || MESH_PRESETS.geo_180;
   let topo;
-  if (preset.type === 'cube') {
-    topo = buildCubeTopology(preset.segs);
+  if (preset.type === 'dodecahedron') {
+    topo = buildDodecahedronTopology();
+  } else if (preset.type === 'pentakis') {
+    topo = buildPentakisDodecahedronTopology();
+  } else if (preset.type === 'quad_cube') {
+    topo = buildQuadCubeTopology(preset.segs);
+  } else if (preset.type === 'bevel_cube') {
+    topo = buildBeveledCubeTopology(preset.m);
+  } else if (preset.type === 'voxel_sq') {
+    topo = buildVoxelTopology(TETROMINO_VOXELS[preset.shape], preset.sub);
+  } else if (preset.type === 'voxel_bv') {
+    topo = buildBeveledVoxelTopology(TETROMINO_VOXELS[preset.shape], preset.sub);
   } else if (preset.type === 'torus') {
     topo = buildTorusTopology(preset.radialSegs, preset.tubularSegs);
   } else {

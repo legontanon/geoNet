@@ -1,0 +1,9 @@
+{
+  "id": "standard_full",
+  "kind": "shakeup",
+  "strategy": "random_away",
+  "seed": "0x0000beef",
+  "scrambleProb": 0.9,
+  "keepRootSolved": false,
+  "preLockedFaces": []
+}

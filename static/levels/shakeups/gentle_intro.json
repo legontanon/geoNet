@@ -1,0 +1,9 @@
+{
+  "id": "gentle_intro",
+  "kind": "shakeup",
+  "strategy": "random_away",
+  "seed": "0x0000cafe",
+  "scrambleProb": 0.72,
+  "keepRootSolved": true,
+  "preLockedFaces": []
+}

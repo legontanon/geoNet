@@ -1,0 +1,10 @@
+{
+  "id": "ico_starter",
+  "kind": "board",
+  "meshId": "ico_20",
+  "source": {
+    "type": "seed",
+    "seed": "0x00001c02",
+    "targetTier": "Easy"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "blueprint",
+  "kind": "theme",
+  "colors": {
+    "bg": "#081226",
+    "innerCore": "#040a17",
+    "tileUnpowered": "#0f2547",
+    "tilePowered": "#163766",
+    "tileLocked": "#0a1830",
+    "tileHoverTint": "#1b4b80",
+    "pipeUnpowered": "#4b6b94",
+    "pipePowered": "#e0f2fe",
+    "pipeLoop": "#fb7185",
+    "coreUnpowered": "#0b1930",
+    "corePowered": "#ffffff",
+    "coreLoop": "#ff2a5f",
+    "lockDot": "#38bdf8",
+    "serverCore": "#fde047",
+    "serverEmissive": "#ca8a04",
+    "hexBtnIdle": "#60a5fa",
+    "hexBtnHover": "#ffffff"
+  },
+  "materials": {
+    "tileRoughness": 0.85,
+    "pipeRoughness": 0.3
+  }
+}

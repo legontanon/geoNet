@@ -1,0 +1,27 @@
+{
+  "id": "cyber_slate",
+  "kind": "theme",
+  "colors": {
+    "bg": "#0c0e12",
+    "innerCore": "#07090d",
+    "tileUnpowered": "#1b2028",
+    "tilePowered": "#232c38",
+    "tileLocked": "#11141a",
+    "tileHoverTint": "#123247",
+    "pipeUnpowered": "#4a5568",
+    "pipePowered": "#38bdf8",
+    "pipeLoop": "#f43f5e",
+    "coreUnpowered": "#111824",
+    "corePowered": "#e6ffff",
+    "coreLoop": "#ff2a5f",
+    "lockDot": "#f59e0b",
+    "serverCore": "#fbbf24",
+    "serverEmissive": "#d97706",
+    "hexBtnIdle": "#64748b",
+    "hexBtnHover": "#38bdf8"
+  },
+  "materials": {
+    "tileRoughness": 0.8,
+    "pipeRoughness": 0.38
+  }
+}

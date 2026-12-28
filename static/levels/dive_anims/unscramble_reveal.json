@@ -1,0 +1,10 @@
+{
+  "id": "unscramble_reveal",
+  "kind": "diveAnim",
+  "type": "unscramble_reveal",
+  "durationMs": 850,
+  "startZoom": 9.5,
+  "endZoom": 6.0,
+  "spinRad": 0.65,
+  "previewSolvedMs": 900
+}

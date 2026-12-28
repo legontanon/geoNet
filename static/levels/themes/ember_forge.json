@@ -1,0 +1,27 @@
+{
+  "id": "ember_forge",
+  "kind": "theme",
+  "colors": {
+    "bg": "#140c0a",
+    "innerCore": "#0a0504",
+    "tileUnpowered": "#261a17",
+    "tilePowered": "#36231d",
+    "tileLocked": "#17100e",
+    "tileHoverTint": "#47281c",
+    "pipeUnpowered": "#6b534b",
+    "pipePowered": "#fb923c",
+    "pipeLoop": "#c084fc",
+    "coreUnpowered": "#1c110e",
+    "corePowered": "#fff7ed",
+    "coreLoop": "#e879f9",
+    "lockDot": "#38bdf8",
+    "serverCore": "#fde047",
+    "serverEmissive": "#ea580c",
+    "hexBtnIdle": "#9a7b70",
+    "hexBtnHover": "#fb923c"
+  },
+  "materials": {
+    "tileRoughness": 0.82,
+    "pipeRoughness": 0.32
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "summary_only",
+  "kind": "logger",
+  "enabled": true,
+  "endpoint": "/api/telemetry",
+  "profile": "summary_only",
+  "tags": {
+    "mode": "summary"
+  }
+}

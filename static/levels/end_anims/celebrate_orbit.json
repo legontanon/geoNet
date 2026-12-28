@@ -1,0 +1,10 @@
+{
+  "id": "celebrate_orbit",
+  "kind": "endAnim",
+  "type": "celebrate_orbit",
+  "durationMs": 1400,
+  "orbitSpeed": 1.0,
+  "zoomOutDelta": 0.7,
+  "crystalPulseScale": 1.3,
+  "overlayDelayMs": 1000
+}

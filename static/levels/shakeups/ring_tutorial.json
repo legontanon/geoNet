@@ -1,0 +1,10 @@
+{
+  "id": "ring_tutorial",
+  "kind": "shakeup",
+  "strategy": "bfs_ring",
+  "seed": "0x00001234",
+  "minRing": 2,
+  "scrambleProb": 0.85,
+  "keepRootSolved": true,
+  "preLockedFaces": []
+}

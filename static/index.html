@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Geodesic Net — 3D Spherical Logic Puzzle</title>
+  <title>Net3 — 3D Logic Puzzle Runtime</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
           onerror="var s=document.createElement('script');s.src='https://unpkg.com/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
@@ -14,15 +14,15 @@
 <body>
   <div id="canvas-container"></div>
 
+  <!-- Top-Left Player HUD -->
   <div class="fixed top-4 left-4 z-10 pointer-events-none flex flex-col gap-2 max-w-[90vw]">
     <div class="hud-panel rounded-xl px-4 py-3 pointer-events-auto">
       <div class="flex items-center gap-2 mb-2">
         <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8]"></span>
-        <h1 class="text-sm font-bold tracking-wider uppercase text-slate-100">Geodesic Net</h1>
-        <span id="difficulty-badge" class="ml-auto text-[11px] mono font-semibold px-2 py-0.5 rounded-full border border-slate-600/50 bg-slate-800/70 text-slate-300 cursor-help" title="Difficulty breakdown">Medium · 0.0</span>
-        <span id="solver-badge" class="text-[10px] mono px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Unique ✓</span>
+        <h1 id="level-title" class="text-sm font-bold tracking-wider uppercase text-slate-100">Net3</h1>
+        <span id="difficulty-badge" class="ml-auto text-[11px] mono font-semibold px-2 py-0.5 rounded-full border border-slate-600/50 bg-slate-800/70 text-slate-300 cursor-help">Medium · 0.0</span>
       </div>
-      <div class="grid grid-cols-4 gap-3 text-xs">
+      <div class="grid grid-cols-3 gap-4 text-xs">
         <div>
           <div class="text-slate-400 text-[10px] uppercase tracking-wider">Powered</div>
           <div id="stat-powered" class="mono text-sm font-semibold text-sky-400">0 / 180</div>
@@ -35,10 +35,6 @@
           <div class="text-slate-400 text-[10px] uppercase tracking-wider">Time</div>
           <div id="stat-time" class="mono text-sm font-semibold text-slate-200">00:00</div>
         </div>
-        <div>
-          <div class="text-slate-400 text-[10px] uppercase tracking-wider">Draws</div>
-          <div id="stat-calls" class="mono text-sm font-semibold text-emerald-400">0</div>
-        </div>
       </div>
       <div id="loop-warning" class="hidden mt-2 pt-2 border-t border-slate-700/60 text-[11px] text-rose-400 flex items-center gap-1.5 font-medium">
         <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
@@ -47,27 +43,14 @@
     </div>
   </div>
 
+  <!-- Top-Right Runtime Actions -->
   <div class="fixed top-4 right-4 z-10 flex flex-col items-end gap-2">
     <div class="hud-panel rounded-xl p-2 flex flex-wrap items-center justify-end gap-1.5">
-      <select id="mesh-select" class="btn-hud text-xs font-medium px-2.5 py-1.5 rounded-lg outline-none cursor-pointer" title="Select 3D puzzle mesh">
-        <option value="ico_20">Icosahedron (20)</option>
-        <option value="cube_48">Cube (48)</option>
-        <option value="geo_80">Geodesic (80)</option>
-        <option value="torus_144">Torus (144)</option>
-        <option value="geo_180" selected>Geodesic (180)</option>
-        <option value="geo_320">Geodesic (320)</option>
-      </select>
-      <select id="tier-select" class="btn-hud text-xs font-medium px-2.5 py-1.5 rounded-lg outline-none cursor-pointer" title="Target difficulty tier">
-        <option value="Any">Tier: Any</option>
-        <option value="Easy">Tier: Easy</option>
-        <option value="Medium">Tier: Medium</option>
-        <option value="Hard">Tier: Hard</option>
-        <option value="Brutal">Tier: Brutal</option>
-      </select>
-      <button id="btn-new" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg">New Game</button>
-      <button id="btn-find" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg text-sky-300" title="Rotate camera to nearest unpowered tile (Hotkey: F)">Find Unpowered</button>
+      <button id="btn-new" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg">New Board</button>
+      <button id="btn-find" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg text-sky-300" title="Rotate camera to nearest unpowered tile (F)">Find Unpowered</button>
       <button id="btn-clear-locks" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg text-amber-300/90" title="Unlock all locked tiles">Clear Locks</button>
-      <a href="./telemetry.html" target="_blank" rel="noopener" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg text-slate-300" title="Open telemetry dashboard">Telemetry</a>
+      <a href="./editor.html" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg text-violet-300" title="Open Level Editor &amp; Mesh Sandbox">Editor</a>
+      <a href="./telemetry.html" class="btn-hud text-xs font-medium px-3 py-1.5 rounded-lg text-emerald-300" title="Open Telemetry Dashboard">Telemetry</a>
     </div>
     <div id="gen-status" class="hidden hud-panel rounded-lg px-3 py-1.5 text-[11px] mono text-sky-300 flex items-center gap-2">
       <span class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
@@ -75,6 +58,7 @@
     </div>
   </div>
 
+  <!-- Bottom-Left Controls -->
   <div class="fixed bottom-4 left-4 z-10 pointer-events-none hidden sm:block">
     <div class="hud-panel rounded-lg px-3 py-2 text-[11px] text-slate-400 flex items-center gap-3">
       <span><span class="kbd">LMB</span> Rotate CCW</span>
@@ -88,11 +72,12 @@
 
   <div id="toast" class="fixed bottom-5 right-5 z-20 pointer-events-none opacity-0 transition-opacity duration-200 hud-panel rounded-lg px-3.5 py-2 text-xs text-slate-200"></div>
 
+  <!-- Victory Overlay -->
   <div id="victory-overlay" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
     <div class="hud-panel animate-victory rounded-2xl p-6 sm:p-8 max-w-sm w-full text-center border border-sky-400/30">
       <div class="w-12 h-12 mx-auto mb-3 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 text-2xl">✓</div>
       <h2 class="text-xl font-bold text-white tracking-tight mb-1">Network Synchronized</h2>
-      <p class="text-xs text-slate-400 mb-5">All geodesic nodes powered with zero loops.</p>
+      <p class="text-xs text-slate-400 mb-5">All nodes powered with zero loops.</p>
       <div class="grid grid-cols-2 gap-3 mb-6">
         <div class="bg-slate-900/70 rounded-xl p-3 border border-slate-700/50">
           <div class="text-[10px] uppercase tracking-wider text-slate-400">Time</div>
@@ -104,8 +89,8 @@
         </div>
       </div>
       <div class="flex gap-2">
-        <button id="btn-vic-inspect" class="btn-hud flex-1 py-2.5 rounded-xl text-xs font-semibold">Inspect Sphere</button>
-        <button id="btn-vic-again" class="flex-1 py-2.5 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors">Play Again</button>
+        <button id="btn-vic-inspect" class="btn-hud flex-1 py-2.5 rounded-xl text-xs font-semibold">Inspect Mesh</button>
+        <button id="btn-vic-again" class="flex-1 py-2.5 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors">Next Board</button>
       </div>
     </div>
   </div>

@@ -1,0 +1,22 @@
+{
+  "id": "campaign_full",
+  "kind": "logger",
+  "enabled": true,
+  "endpoint": "/api/telemetry",
+  "profile": "full",
+  "captureEvents": [
+    "R",
+    "H",
+    "LK",
+    "UN",
+    "X",
+    "I",
+    "F",
+    "CL",
+    "O",
+    "P"
+  ],
+  "tags": {
+    "mode": "campaign"
+  }
+}

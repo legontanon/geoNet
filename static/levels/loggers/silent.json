@@ -1,0 +1,8 @@
+{
+  "id": "silent",
+  "kind": "logger",
+  "enabled": false,
+  "endpoint": "/api/telemetry",
+  "profile": "silent",
+  "tags": {}
+}
