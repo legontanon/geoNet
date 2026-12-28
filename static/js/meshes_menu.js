@@ -376,7 +376,7 @@ export function mountMeshesMenu({
         </div>
         <div class="n3mm-actions">
           <button class="n3mm-btn" data-act="load" style="color:#7dd3fc;">Load</button>
-          ${meshEditor ? '<button class="n3mm-btn" data-act="edit" style="color:#6ee7b7;">Edit</button>' : ''}
+          <button class="n3mm-btn" data-act="edit" style="color:#6ee7b7;">Edit in Studio</button>
           <button class="n3mm-btn" data-act="copy" title="Copy mesh ID">Copy ID</button>
           <button class="n3mm-btn n3mm-btn-del ${isArmed ? 'armed' : ''}" data-act="delete" ${m.canDelete ? '' : 'disabled'} title="${m.canDelete ? 'Delete unused mesh' : escapeHtml(usedTip)}">
             ${isArmed ? 'Confirm?' : 'Delete'}
@@ -390,11 +390,10 @@ export function mountMeshesMenu({
       });
 
       const editBtn = card.querySelector('[data-act="edit"]');
-      if (editBtn && meshEditor) {
-        editBtn.addEventListener('click', async () => {
+      if (editBtn) {
+        editBtn.addEventListener('click', () => {
           armedDeleteId = null;
-          meshEditor.open();
-          await meshEditor.loadMeshById(m.id);
+          window.open(`./mesh_editor.html?mesh=${encodeURIComponent(m.id)}`, '_blank');
         });
       }
 

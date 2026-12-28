@@ -1,0 +1,1197 @@
+// Net3 Detached Mesh Studio
+// Displays vertex Nodes (spheres), edge Links (pipes), and transparentish Polygons.
+// Supports node & surface selection, Open/New/New-from-Existing/Save/SaveAs, and
+// live Mesh + Selection context injection into the AI Architect chat.
+
+import { GFX } from './config.js';
+import {
+  MESH_PRESETS,
+  buildTopologyByPreset,
+  buildPolygonTopology,
+  registerCustomMesh
+} from './topology.js';
+import { mountAiChat } from './ai_chat.js';
+
+const MESH_SCALE = 2.4;
+
+const STUDIO_COLORS = {
+  bg: 0x090c12,
+  nodeIdle: new THREE.Color(0x94a3b8),
+  nodeHover: new THREE.Color(0x38bdf8),
+  nodeSelected: new THREE.Color(0xfbbf24),
+  linkIdle: new THREE.Color(0x475569),
+  linkPartial: new THREE.Color(0x38bdf8),
+  linkSelected: new THREE.Color(0xf59e0b),
+  polyIdle: new THREE.Color(0x1e293b),
+  polyHover: new THREE.Color(0x0ea5e9),
+  polyPartial: new THREE.Color(0x3b4d6b),
+  polySelected: new THREE.Color(0xd97706)
+};
+
+// --- DOM Refs ---
+const container = document.getElementById('canvas-container');
+const elDocId = document.getElementById('doc-id');
+const elDocDirty = document.getElementById('doc-dirty');
+const elDocTitleHdr = document.getElementById('doc-title-hdr');
+const elInpId = document.getElementById('inp-mesh-id');
+const elInpTitle = document.getElementById('inp-mesh-title');
+const elMeshStats = document.getElementById('mesh-stats');
+const elSelBadge = document.getElementById('sel-badge');
+const elSelSummary = document.getElementById('sel-summary');
+const elHoverReadout = document.getElementById('hover-readout');
+const elToast = document.getElementById('toast');
+const elBtnUndo = document.getElementById('btn-ms-undo');
+const elPolyOpacity = document.getElementById('inp-poly-opacity');
+const elPolyOpacityVal = document.getElementById('val-poly-opacity');
+const elNodeScale = document.getElementById('inp-node-scale');
+const elNodeScaleVal = document.getElementById('val-node-scale');
+
+let toastTimer = null;
+function showToast(msg) {
+  elToast.textContent = msg;
+  elToast.classList.remove('opacity-0');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => elToast.classList.add('opacity-0'), 2400);
+}
+
+function sanitizeId(raw) {
+  return String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+// --- Studio Document State ---
+const doc = {
+  id: 'untitled_mesh',
+  title: 'Untitled Mesh',
+  isSavedOnServer: false,
+  dirty: false,
+  vertices: [], // Array<THREE.Vector3> (unscaled unit-ish coordinates)
+  faces: [],    // Array<number[]> (vertex indices per polygon)
+  edges: [],    // Array<[u, v]> unique undirected edges
+  vertAdj: [],  // Array<Set<number>> vertex adjacency
+  faceTriToFace: [],
+  avgEdgeLen: 0.4
+};
+
+const selectedNodes = new Set(); // vertex indices
+const undoStack = [];
+let hoveredNode = -1;
+let hoveredFace = -1;
+
+// Display state
+let showNodes = true;
+let showLinks = true;
+let showPolys = true;
+let polyOpacity = 0.30;
+let nodeScaleMult = 1.0;
+
+// --- Three.js Scene ---
+let scene, camera, renderer, meshGroup, raycaster, pointerNDC;
+let nodeInstMesh = null;
+let linkInstMesh = null;
+let polyMesh = null;
+
+let renderScheduled = false;
+let isPointerDown = false;
+let pointerMoved = false;
+let pointerDownPos = { x: 0, y: 0 };
+let pointerPrevPos = { x: 0, y: 0 };
+let targetZoom = 6.2;
+
+const _mat = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _scale = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _dir = new THREE.Vector3();
+const _pA = new THREE.Vector3();
+const _pB = new THREE.Vector3();
+const _tmpCol = new THREE.Color();
+
+function requestRender() {
+  if (!renderScheduled) {
+    renderScheduled = true;
+    requestAnimationFrame(renderFrame);
+  }
+}
+
+function initThree() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(STUDIO_COLORS.bg);
+
+  const w = container.clientWidth || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 100);
+  camera.position.set(0, 0, targetZoom);
+
+  renderer = new THREE.WebGLRenderer({
+    antialias: false,
+    powerPreference: 'default'
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, GFX.renderer.maxDpr));
+  renderer.setSize(w, h);
+  container.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
+  const key = new THREE.DirectionalLight(0xffffff, 0.85);
+  key.position.set(5, 7, 8);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x38bdf8, 0.4);
+  rim.position.set(-6, -4, -5);
+  scene.add(rim);
+
+  meshGroup = new THREE.Group();
+  scene.add(meshGroup);
+
+  raycaster = new THREE.Raycaster();
+  pointerNDC = new THREE.Vector2();
+
+  bindViewportEvents();
+}
+
+function renderFrame() {
+  renderScheduled = false;
+  let needMore = false;
+  const dz = targetZoom - camera.position.z;
+  if (Math.abs(dz) > 0.001) {
+    camera.position.z += dz * 0.2;
+    needMore = true;
+  } else {
+    camera.position.z = targetZoom;
+  }
+  renderer.render(scene, camera);
+  if (needMore) requestRender();
+}
+
+// --- Geometry & Visual Rebuilding ---
+function recomputeEdgesAndStats() {
+  const V = doc.vertices.length;
+  const edgeMap = new Map();
+  const edges = [];
+  const vertAdj = Array.from({ length: V }, () => new Set());
+
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    const k = fv.length;
+    for (let i = 0; i < k; i++) {
+      const u = fv[i];
+      const v = fv[(i + 1) % k];
+      if (u === v || u < 0 || v < 0 || u >= V || v >= V) continue;
+      vertAdj[u].add(v);
+      vertAdj[v].add(u);
+      const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+      if (!edgeMap.has(key)) {
+        edgeMap.set(key, 1);
+        edges.push([u, v]);
+      } else {
+        edgeMap.set(key, edgeMap.get(key) + 1);
+      }
+    }
+  }
+
+  doc.edges = edges;
+  doc.vertAdj = vertAdj;
+
+  let sumLen = 0;
+  for (let i = 0; i < edges.length; i++) {
+    const [u, v] = edges[i];
+    sumLen += doc.vertices[u].distanceTo(doc.vertices[v]);
+  }
+  doc.avgEdgeLen = edges.length > 0 ? (sumLen / edges.length) : 0.4;
+
+  let openEdges = 0;
+  for (const count of edgeMap.values()) {
+    if (count === 1) openEdges++;
+  }
+
+  const sideHist = {};
+  for (const fv of doc.faces) sideHist[fv.length] = (sideHist[fv.length] || 0) + 1;
+  const polySummary = Object.entries(sideHist).map(([k, c]) => `${c}×${k}`).join(' ');
+
+  elMeshStats.innerHTML = `
+    <div>Nodes: <span class="text-slate-100">${V}</span></div>
+    <div>Links: <span class="text-slate-100">${edges.length}</span></div>
+    <div class="col-span-2">Polys: <span class="text-sky-300">${doc.faces.length} (${polySummary || 'none'})</span></div>
+    <div class="col-span-2">Health: <span class="${openEdges === 0 ? 'text-emerald-400' : 'text-amber-300'}">${openEdges === 0 ? 'Watertight ✓' : `${openEdges} open edge(s)`}</span></div>
+  `;
+}
+
+function disposeVisuals() {
+  for (const m of [nodeInstMesh, linkInstMesh, polyMesh]) {
+    if (!m) continue;
+    meshGroup.remove(m);
+    if (m.geometry) m.geometry.dispose();
+    if (m.material) m.material.dispose();
+  }
+  nodeInstMesh = linkInstMesh = polyMesh = null;
+}
+
+function rebuildVisuals() {
+  disposeVisuals();
+  recomputeEdgesAndStats();
+
+  const V = doc.vertices.length;
+  const E = doc.edges.length;
+  const F = doc.faces.length;
+
+  // 1) Nodes: Spheres at every vertex
+  const nodeGeo = new THREE.SphereGeometry(1, 14, 10);
+  const nodeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.35,
+    metalness: 0.25
+  });
+  nodeInstMesh = new THREE.InstancedMesh(nodeGeo, nodeMat, Math.max(1, V));
+  nodeInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  nodeInstMesh.visible = showNodes;
+  meshGroup.add(nodeInstMesh);
+
+  // 2) Links: Pipes along every edge
+  const linkGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, false);
+  const linkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.42,
+    metalness: 0.22
+  });
+  linkInstMesh = new THREE.InstancedMesh(linkGeo, linkMat, Math.max(1, E));
+  linkInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  linkInstMesh.visible = showLinks;
+  meshGroup.add(linkInstMesh);
+
+  // 3) Polygons: Transparentish fan-triangulated faces
+  let totalTris = 0;
+  for (let f = 0; f < F; f++) {
+    if (doc.faces[f].length >= 3) totalTris += doc.faces[f].length - 2;
+  }
+  const positions = new Float32Array(totalTris * 9);
+  const colors = new Float32Array(totalTris * 9);
+  doc.faceTriToFace = new Int32Array(totalTris);
+
+  let tIdx = 0;
+  for (let f = 0; f < F; f++) {
+    const fv = doc.faces[f];
+    if (fv.length < 3) continue;
+    for (let k = 1; k < fv.length - 1; k++) {
+      doc.faceTriToFace[tIdx++] = f;
+    }
+  }
+
+  const polyGeo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  colAttr.setUsage(THREE.DynamicDrawUsage);
+  polyGeo.setAttribute('position', posAttr);
+  polyGeo.setAttribute('color', colAttr);
+
+  const polyMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: polyOpacity,
+    roughness: 0.55,
+    metalness: 0.1,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  polyMesh = new THREE.Mesh(polyGeo, polyMat);
+  polyMesh.visible = showPolys;
+  polyMesh.renderOrder = 1;
+  meshGroup.add(polyMesh);
+
+  updateAllTransformsAndColors();
+}
+
+function updateAllTransformsAndColors() {
+  const V = doc.vertices.length;
+  const E = doc.edges.length;
+  const F = doc.faces.length;
+  const baseNodeR = Math.max(0.032, Math.min(0.11, doc.avgEdgeLen * MESH_SCALE * 0.13)) * nodeScaleMult;
+  const baseLinkR = Math.max(0.014, Math.min(0.045, doc.avgEdgeLen * MESH_SCALE * 0.042));
+
+  // Update node spheres
+  if (nodeInstMesh) {
+    for (let v = 0; v < V; v++) {
+      const isSel = selectedNodes.has(v);
+      const isHov = v === hoveredNode;
+      const r = baseNodeR * (isSel ? 1.38 : (isHov ? 1.25 : 1.0));
+      _pos.copy(doc.vertices[v]).multiplyScalar(MESH_SCALE);
+      _quat.identity();
+      _scale.setScalar(r);
+      _mat.compose(_pos, _quat, _scale);
+      nodeInstMesh.setMatrixAt(v, _mat);
+
+      if (isHov && isSel) _tmpCol.setHex(0xfef08a);
+      else if (isSel) _tmpCol.copy(STUDIO_COLORS.nodeSelected);
+      else if (isHov) _tmpCol.copy(STUDIO_COLORS.nodeHover);
+      else _tmpCol.copy(STUDIO_COLORS.nodeIdle);
+      nodeInstMesh.setColorAt(v, _tmpCol);
+    }
+    nodeInstMesh.instanceMatrix.needsUpdate = true;
+    if (nodeInstMesh.instanceColor) nodeInstMesh.instanceColor.needsUpdate = true;
+  }
+
+  // Update link pipes
+  if (linkInstMesh) {
+    for (let e = 0; e < E; e++) {
+      const [u, v] = doc.edges[e];
+      _pA.copy(doc.vertices[u]).multiplyScalar(MESH_SCALE);
+      _pB.copy(doc.vertices[v]).multiplyScalar(MESH_SCALE);
+      _dir.subVectors(_pB, _pA);
+      const len = _dir.length();
+      _pos.addVectors(_pA, _pB).multiplyScalar(0.5);
+      if (len > 1e-6) {
+        _dir.divideScalar(len);
+        _quat.setFromUnitVectors(_up, _dir);
+      } else {
+        _quat.identity();
+      }
+      const uSel = selectedNodes.has(u);
+      const vSel = selectedNodes.has(v);
+      const r = baseLinkR * (uSel && vSel ? 1.35 : 1.0);
+      _scale.set(r, Math.max(1e-5, len), r);
+      _mat.compose(_pos, _quat, _scale);
+      linkInstMesh.setMatrixAt(e, _mat);
+
+      if (uSel && vSel) _tmpCol.copy(STUDIO_COLORS.linkSelected);
+      else if (uSel || vSel) _tmpCol.copy(STUDIO_COLORS.linkPartial);
+      else _tmpCol.copy(STUDIO_COLORS.linkIdle);
+      linkInstMesh.setColorAt(e, _tmpCol);
+    }
+    linkInstMesh.instanceMatrix.needsUpdate = true;
+    if (linkInstMesh.instanceColor) linkInstMesh.instanceColor.needsUpdate = true;
+  }
+
+  // Update transparentish polygons
+  if (polyMesh) {
+    const posAttr = polyMesh.geometry.attributes.position;
+    const colAttr = polyMesh.geometry.attributes.color;
+    let tIdx = 0;
+    for (let f = 0; f < F; f++) {
+      const fv = doc.faces[f];
+      if (fv.length < 3) continue;
+
+      let selCount = 0;
+      for (let i = 0; i < fv.length; i++) if (selectedNodes.has(fv[i])) selCount++;
+
+      if (f === hoveredFace) _tmpCol.copy(STUDIO_COLORS.polyHover);
+      else if (selCount === fv.length) _tmpCol.copy(STUDIO_COLORS.polySelected);
+      else if (selCount > 0) _tmpCol.copy(STUDIO_COLORS.polyPartial);
+      else _tmpCol.copy(STUDIO_COLORS.polyIdle);
+
+      const v0 = doc.vertices[fv[0]];
+      for (let k = 1; k < fv.length - 1; k++) {
+        const v1 = doc.vertices[fv[k]];
+        const v2 = doc.vertices[fv[k + 1]];
+        const vi = tIdx * 3;
+        posAttr.setXYZ(vi,     v0.x * MESH_SCALE, v0.y * MESH_SCALE, v0.z * MESH_SCALE);
+        posAttr.setXYZ(vi + 1, v1.x * MESH_SCALE, v1.y * MESH_SCALE, v1.z * MESH_SCALE);
+        posAttr.setXYZ(vi + 2, v2.x * MESH_SCALE, v2.y * MESH_SCALE, v2.z * MESH_SCALE);
+        colAttr.setXYZ(vi,     _tmpCol.r, _tmpCol.g, _tmpCol.b);
+        colAttr.setXYZ(vi + 1, _tmpCol.r, _tmpCol.g, _tmpCol.b);
+        colAttr.setXYZ(vi + 2, _tmpCol.r, _tmpCol.g, _tmpCol.b);
+        tIdx++;
+      }
+    }
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    polyMesh.geometry.computeVertexNormals();
+  }
+
+  updateSelectionHUD();
+  requestRender();
+}
+
+function getFullySelectedFaces() {
+  const out = [];
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    if (fv.length > 0 && fv.every(v => selectedNodes.has(v))) out.push(f);
+  }
+  return out;
+}
+
+function updateSelectionHUD() {
+  const nSel = selectedNodes.size;
+  const fullFaces = getFullySelectedFaces();
+  elSelBadge.textContent = `${nSel} node${nSel === 1 ? '' : 's'}`;
+  if (nSel === 0) {
+    elSelSummary.textContent = 'Click any node sphere or polygon surface to add/remove nodes.';
+  } else {
+    const preview = Array.from(selectedNodes).sort((a, b) => a - b).slice(0, 12).join(', ');
+    elSelSummary.textContent =
+      `Nodes: [${preview}${nSel > 12 ? ', …' : ''}]` +
+      (fullFaces.length ? `\nFull polys: ${fullFaces.length}` : '');
+  }
+}
+
+function syncDocHeader() {
+  elDocId.textContent = doc.id;
+  elDocTitleHdr.textContent = doc.title;
+  elInpId.value = doc.id;
+  elInpTitle.value = doc.title;
+  elDocDirty.classList.toggle('hidden', !doc.dirty);
+  elBtnUndo.disabled = undoStack.length === 0;
+}
+
+function markDirty() {
+  doc.dirty = true;
+  syncDocHeader();
+}
+
+function pushUndoSnapshot() {
+  undoStack.push(doc.vertices.map(v => [v.x, v.y, v.z]));
+  if (undoStack.length > 40) undoStack.shift();
+  elBtnUndo.disabled = false;
+}
+
+function undo() {
+  if (undoStack.length === 0) return;
+  const prev = undoStack.pop();
+  if (prev.length === doc.vertices.length) {
+    for (let i = 0; i < prev.length; i++) {
+      doc.vertices[i].set(prev[i][0], prev[i][1], prev[i][2]);
+    }
+    updateAllTransformsAndColors();
+    markDirty();
+    showToast('Undid last vertex edit');
+  }
+  elBtnUndo.disabled = undoStack.length === 0;
+}
+
+// --- Load Topology into Editable Document ---
+function loadFromTopology(topo, { id, title, isSavedOnServer = false }) {
+  doc.id = sanitizeId(id) || 'untitled_mesh';
+  doc.title = title || doc.id;
+  doc.isSavedOnServer = isSavedOnServer;
+  doc.dirty = !isSavedOnServer;
+  doc.vertices = topo.vertices.map(v => v.clone());
+  doc.faces = topo.faces.map(fv => fv.slice());
+  selectedNodes.clear();
+  undoStack.length = 0;
+  hoveredNode = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  syncDocHeader();
+  if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
+}
+
+function exportDocumentSpec() {
+  return {
+    id: sanitizeId(elInpId.value) || doc.id,
+    kind: 'mesh',
+    title: elInpTitle.value.trim() || doc.title || doc.id,
+    format: 'polygons',
+    vertices: doc.vertices.map(v => [+v.x.toFixed(5), +v.y.toFixed(5), +v.z.toFixed(5)]),
+    faces: doc.faces.map(fv => fv.slice())
+  };
+}
+
+// --- Server File Operations (Open, New, New from Existing, Save, Save As) ---
+async function openMeshById(id) {
+  try {
+    const resp = await fetch(`/api/meshes/${encodeURIComponent(id)}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const spec = await resp.json();
+    registerCustomMesh(spec);
+    const topo = buildTopologyByPreset(spec.id);
+    loadFromTopology(topo, { id: spec.id, title: spec.title || spec.id, isSavedOnServer: true });
+    showToast(`Opened mesh: ${spec.id}`);
+  } catch (err) {
+    showToast(`Open failed: ${err.message}`);
+  }
+}
+
+async function saveMeshToId(targetId, targetTitle) {
+  const cleanId = sanitizeId(targetId);
+  if (!cleanId) {
+    showToast('Enter a valid mesh ID first');
+    return false;
+  }
+  doc.id = cleanId;
+  doc.title = (targetTitle || '').trim() || cleanId;
+  elInpId.value = doc.id;
+  elInpTitle.value = doc.title;
+
+  const spec = exportDocumentSpec();
+  try {
+    const resp = await fetch(`/api/meshes/${encodeURIComponent(cleanId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(spec)
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    registerCustomMesh(spec);
+    doc.isSavedOnServer = true;
+    doc.dirty = false;
+    syncDocHeader();
+    if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
+    showToast(`Saved mesh: ${cleanId}`);
+    return true;
+  } catch (err) {
+    showToast(`Save failed: ${err.message}`);
+    return false;
+  }
+}
+
+// --- Raycast Picking (Nodes + Transparentish Polygon Surfaces) ---
+function pickTarget(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+
+  // 1) Prioritize vertex node spheres
+  if (showNodes && nodeInstMesh) {
+    const nodeHits = raycaster.intersectObject(nodeInstMesh, false);
+    if (nodeHits.length > 0 && nodeHits[0].instanceId !== undefined && nodeHits[0].instanceId < doc.vertices.length) {
+      return { type: 'node', id: nodeHits[0].instanceId };
+    }
+  }
+
+  // 2) Otherwise pick polygon surface
+  if (showPolys && polyMesh) {
+    const polyHits = raycaster.intersectObject(polyMesh, false);
+    if (polyHits.length > 0) {
+      const triIdx = Math.floor(polyHits[0].faceIndex);
+      if (triIdx >= 0 && triIdx < doc.faceTriToFace.length) {
+        return { type: 'face', id: doc.faceTriToFace[triIdx] };
+      }
+    }
+  }
+  return { type: 'none', id: -1 };
+}
+
+function setHover(target) {
+  const nextNode = target.type === 'node' ? target.id : -1;
+  const nextFace = target.type === 'face' ? target.id : -1;
+  if (nextNode === hoveredNode && nextFace === hoveredFace) return;
+  hoveredNode = nextNode;
+  hoveredFace = nextFace;
+
+  if (hoveredNode !== -1) {
+    const v = doc.vertices[hoveredNode];
+    elHoverReadout.textContent = `Node #${hoveredNode} (${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}) ${selectedNodes.has(hoveredNode) ? '[Selected]' : ''}`;
+    elHoverReadout.classList.remove('hidden');
+    container.classList.add('hover-tile');
+  } else if (hoveredFace !== -1) {
+    const fv = doc.faces[hoveredFace];
+    elHoverReadout.textContent = `Poly #${hoveredFace} (${fv.length}-gon · nodes [${fv.join(', ')}])`;
+    elHoverReadout.classList.remove('hidden');
+    container.classList.add('hover-tile');
+  } else {
+    elHoverReadout.classList.add('hidden');
+    container.classList.remove('hover-tile');
+  }
+  updateAllTransformsAndColors();
+}
+
+function handleViewportClick(target) {
+  if (target.type === 'node') {
+    if (selectedNodes.has(target.id)) selectedNodes.delete(target.id);
+    else selectedNodes.add(target.id);
+    updateAllTransformsAndColors();
+  } else if (target.type === 'face') {
+    const fv = doc.faces[target.id];
+    if (!fv || fv.length === 0) return;
+    // Toggle face's vertices: if all are selected -> remove them; otherwise add all of them
+    const allSelected = fv.every(v => selectedNodes.has(v));
+    if (allSelected) {
+      for (const v of fv) selectedNodes.delete(v);
+    } else {
+      for (const v of fv) selectedNodes.add(v);
+    }
+    updateAllTransformsAndColors();
+  }
+}
+
+function bindViewportEvents() {
+  const dom = renderer.domElement;
+  dom.addEventListener('contextmenu', e => e.preventDefault());
+
+  dom.addEventListener('pointerdown', e => {
+    isPointerDown = true;
+    pointerMoved = false;
+    pointerDownPos.x = e.clientX;
+    pointerDownPos.y = e.clientY;
+    pointerPrevPos.x = e.clientX;
+    pointerPrevPos.y = e.clientY;
+    dom.setPointerCapture(e.pointerId);
+  });
+
+  dom.addEventListener('pointermove', e => {
+    if (!isPointerDown) {
+      setHover(pickTarget(e.clientX, e.clientY));
+      return;
+    }
+    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 5) {
+      pointerMoved = true;
+      container.classList.add('dragging');
+      setHover({ type: 'none', id: -1 });
+    }
+    if (pointerMoved) {
+      const dx = e.clientX - pointerPrevPos.x;
+      const dy = e.clientY - pointerPrevPos.y;
+      const angle = Math.hypot(dx, dy) * 0.0055;
+      if (angle > 1e-5) {
+        const axis = new THREE.Vector3(dy, dx, 0).normalize();
+        const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+        meshGroup.quaternion.premultiply(q).normalize();
+        requestRender();
+      }
+    }
+    pointerPrevPos.x = e.clientX;
+    pointerPrevPos.y = e.clientY;
+  });
+
+  dom.addEventListener('pointerup', e => {
+    if (!isPointerDown) return;
+    isPointerDown = false;
+    container.classList.remove('dragging');
+    try { dom.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (!pointerMoved && e.button === 0) {
+      handleViewportClick(pickTarget(e.clientX, e.clientY));
+    }
+  });
+
+  dom.addEventListener('wheel', e => {
+    e.preventDefault();
+    targetZoom = Math.max(2.0, Math.min(12.0, targetZoom + e.deltaY * 0.0045));
+    requestRender();
+  }, { passive: false });
+
+  window.addEventListener('resize', () => {
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    requestRender();
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    if (e.key === 'Escape') {
+      selectedNodes.clear();
+      updateAllTransformsAndColors();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      undo();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      triggerSave();
+    }
+  });
+}
+
+// --- Sculpting Operations ---
+function computeSelectionAverageNormal(indices) {
+  const n = new THREE.Vector3();
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), cr = new THREE.Vector3();
+  const idxSet = new Set(indices);
+  for (const fv of doc.faces) {
+    if (fv.length < 3) continue;
+    if (!fv.some(v => idxSet.has(v))) continue;
+    e1.subVectors(doc.vertices[fv[1]], doc.vertices[fv[0]]);
+    e2.subVectors(doc.vertices[fv[2]], doc.vertices[fv[0]]);
+    cr.crossVectors(e1, e2);
+    if (cr.lengthSq() > 1e-10) n.add(cr.normalize());
+  }
+  if (n.lengthSq() > 1e-10) return n.normalize();
+  return new THREE.Vector3(0, 1, 0);
+}
+
+function displaceNodes(indices, amount, along = 'radial') {
+  const list = Array.from(indices).filter(i => i >= 0 && i < doc.vertices.length);
+  if (list.length === 0) {
+    showToast('Select at least one node first');
+    return 0;
+  }
+  pushUndoSnapshot();
+  const avgNorm = along === 'normal' ? computeSelectionAverageNormal(list) : null;
+  const dir = new THREE.Vector3();
+
+  for (const vi of list) {
+    const v = doc.vertices[vi];
+    if (along === 'x') dir.set(1, 0, 0);
+    else if (along === 'y') dir.set(0, 1, 0);
+    else if (along === 'z') dir.set(0, 0, 1);
+    else if (along === 'normal' && avgNorm) dir.copy(avgNorm);
+    else {
+      dir.copy(v);
+      if (dir.lengthSq() > 1e-10) dir.normalize();
+      else dir.set(0, 1, 0);
+    }
+    v.addScaledVector(dir, amount);
+  }
+  updateAllTransformsAndColors();
+  markDirty();
+  return list.length;
+}
+
+function smoothSelectedNodes(factor = 0.35) {
+  if (selectedNodes.size === 0) {
+    showToast('Select at least one node first');
+    return;
+  }
+  pushUndoSnapshot();
+  const nextPos = new Map();
+  for (const vi of selectedNodes) {
+    const nbs = Array.from(doc.vertAdj[vi] || []);
+    if (nbs.length === 0) continue;
+    const avg = new THREE.Vector3();
+    for (const nb of nbs) avg.add(doc.vertices[nb]);
+    avg.divideScalar(nbs.length);
+    nextPos.set(vi, doc.vertices[vi].clone().lerp(avg, factor));
+  }
+  for (const [vi, p] of nextPos.entries()) doc.vertices[vi].copy(p);
+  updateAllTransformsAndColors();
+  markDirty();
+}
+
+// --- Modal Helpers ---
+function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+document.querySelectorAll('[data-close]').forEach(btn => {
+  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+
+async function showOpenModal() {
+  openModal('modal-open');
+  const elList = document.getElementById('open-list');
+  const elSearch = document.getElementById('open-search');
+  elList.innerHTML = '<div class="text-xs text-slate-500 p-4 text-center">Loading saved meshes...</div>';
+  try {
+    const resp = await fetch('/api/meshes');
+    const data = await resp.json();
+    const items = data.meshes || [];
+    const render = () => {
+      const q = elSearch.value.trim().toLowerCase();
+      const filtered = items.filter(m =>
+        !q || m.id.toLowerCase().includes(q) || (m.title || '').toLowerCase().includes(q)
+      );
+      if (!filtered.length) {
+        elList.innerHTML = '<div class="text-xs text-slate-500 p-4 text-center">No saved meshes found.</div>';
+        return;
+      }
+      elList.innerHTML = '';
+      for (const m of filtered) {
+        const row = document.createElement('div');
+        row.className = 'ms-list-item';
+        row.innerHTML = `
+          <div style="min-width:0;flex:1;">
+            <div class="mono text-xs font-semibold text-slate-100">${m.id}</div>
+            <div class="text-[11px] text-slate-400 truncate">${m.title || m.id}</div>
+          </div>
+          <span class="mono text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">${m.format || 'mesh'}</span>
+        `;
+        row.addEventListener('click', async () => {
+          closeModal('modal-open');
+          await openMeshById(m.id);
+        });
+        elList.appendChild(row);
+      }
+    };
+    elSearch.oninput = render;
+    elSearch.value = '';
+    render();
+    elSearch.focus();
+  } catch (err) {
+    elList.innerHTML = `<div class="text-xs text-rose-400 p-4">Failed: ${err.message}</div>`;
+  }
+}
+
+async function showNewFromExistingModal() {
+  openModal('modal-new-from');
+  const elList = document.getElementById('newfrom-list');
+  const elSearch = document.getElementById('newfrom-search');
+  elList.innerHTML = '<div class="text-xs text-slate-500 p-4 text-center">Loading sources...</div>';
+
+  const sources = [];
+  // 1) Stored custom meshes
+  try {
+    const resp = await fetch('/api/meshes');
+    if (resp.ok) {
+      const data = await resp.json();
+      for (const m of (data.meshes || [])) {
+        sources.push({ kind: 'saved', id: m.id, label: m.title || m.id, badge: `saved · ${m.format || 'mesh'}` });
+      }
+    }
+  } catch (_) {}
+
+  // 2) Built-in presets
+  for (const p of Object.values(MESH_PRESETS)) {
+    if (p.type === 'custom') continue;
+    sources.push({ kind: 'preset', id: p.id, label: p.label, badge: 'preset' });
+  }
+
+  const render = () => {
+    const q = elSearch.value.trim().toLowerCase();
+    const filtered = sources.filter(s => !q || s.id.toLowerCase().includes(q) || s.label.toLowerCase().includes(q));
+    elList.innerHTML = '';
+    for (const s of filtered) {
+      const row = document.createElement('div');
+      row.className = 'ms-list-item';
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div class="mono text-xs font-semibold text-slate-100">${s.id}</div>
+          <div class="text-[11px] text-slate-400 truncate">${s.label}</div>
+        </div>
+        <span class="mono text-[10px] px-2 py-0.5 rounded-full ${s.kind === 'saved' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-700/60 text-slate-300 border-slate-600/40'} border">${s.badge}</span>
+      `;
+      row.addEventListener('click', async () => {
+        closeModal('modal-new-from');
+        try {
+          if (s.kind === 'saved') {
+            const r = await fetch(`/api/meshes/${encodeURIComponent(s.id)}`);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            registerCustomMesh(await r.json());
+          }
+          const topo = buildTopologyByPreset(s.id);
+          loadFromTopology(topo, {
+            id: `${s.id}_copy`,
+            title: `${s.label} (Copy)`,
+            isSavedOnServer: false
+          });
+          showToast(`Created new mesh from ${s.id}`);
+        } catch (err) {
+          showToast(`Clone failed: ${err.message}`);
+        }
+      });
+      elList.appendChild(row);
+    }
+  };
+  elSearch.oninput = render;
+  elSearch.value = '';
+  render();
+  elSearch.focus();
+}
+
+function showNewModal() {
+  document.getElementById('new-id').value = `mesh_${Math.floor(Math.random() * 900 + 100)}`;
+  document.getElementById('new-title').value = 'New Mesh';
+  openModal('modal-new');
+  document.getElementById('new-id').focus();
+}
+
+function showSaveAsModal() {
+  document.getElementById('saveas-id').value = doc.isSavedOnServer ? `${doc.id}_copy` : doc.id;
+  document.getElementById('saveas-title').value = doc.title;
+  openModal('modal-save-as');
+  document.getElementById('saveas-id').focus();
+}
+
+async function triggerSave() {
+  if (!doc.isSavedOnServer) {
+    showSaveAsModal();
+    return;
+  }
+  await saveMeshToId(elInpId.value || doc.id, elInpTitle.value || doc.title);
+}
+
+// --- Wire Toolbar & Sidebar Controls ---
+document.getElementById('btn-ms-new').addEventListener('click', showNewModal);
+document.getElementById('btn-ms-new-from').addEventListener('click', showNewFromExistingModal);
+document.getElementById('btn-ms-open').addEventListener('click', showOpenModal);
+document.getElementById('btn-ms-save').addEventListener('click', triggerSave);
+document.getElementById('btn-ms-save-as').addEventListener('click', showSaveAsModal);
+document.getElementById('btn-ms-undo').addEventListener('click', undo);
+document.getElementById('btn-ms-reset-cam').addEventListener('click', () => {
+  meshGroup.quaternion.identity();
+  targetZoom = 6.2;
+  requestRender();
+});
+
+document.getElementById('btn-new-confirm').addEventListener('click', () => {
+  const id = sanitizeId(document.getElementById('new-id').value) || 'new_mesh';
+  const title = document.getElementById('new-title').value.trim() || id;
+  const starter = document.getElementById('new-starter').value;
+  closeModal('modal-new');
+  const topo = buildTopologyByPreset(starter);
+  loadFromTopology(topo, { id, title, isSavedOnServer: false });
+  showToast(`Created new mesh "${id}"`);
+});
+
+document.getElementById('btn-saveas-confirm').addEventListener('click', async () => {
+  const id = sanitizeId(document.getElementById('saveas-id').value);
+  const title = document.getElementById('saveas-title').value.trim();
+  if (!id) { showToast('Enter a valid mesh ID'); return; }
+  const ok = await saveMeshToId(id, title);
+  if (ok) closeModal('modal-save-as');
+});
+
+elInpId.addEventListener('input', () => { doc.id = sanitizeId(elInpId.value) || doc.id; markDirty(); });
+elInpTitle.addEventListener('input', () => { doc.title = elInpTitle.value; markDirty(); });
+
+// Display toggles
+const btnTogNodes = document.getElementById('tog-nodes');
+const btnTogLinks = document.getElementById('tog-links');
+const btnTogPolys = document.getElementById('tog-polys');
+
+btnTogNodes.addEventListener('click', () => {
+  showNodes = !showNodes;
+  btnTogNodes.classList.toggle('active', showNodes);
+  if (nodeInstMesh) nodeInstMesh.visible = showNodes;
+  requestRender();
+});
+btnTogLinks.addEventListener('click', () => {
+  showLinks = !showLinks;
+  btnTogLinks.classList.toggle('active', showLinks);
+  if (linkInstMesh) linkInstMesh.visible = showLinks;
+  requestRender();
+});
+btnTogPolys.addEventListener('click', () => {
+  showPolys = !showPolys;
+  btnTogPolys.classList.toggle('active', showPolys);
+  if (polyMesh) polyMesh.visible = showPolys;
+  requestRender();
+});
+
+elPolyOpacity.addEventListener('input', () => {
+  polyOpacity = parseFloat(elPolyOpacity.value);
+  elPolyOpacityVal.textContent = polyOpacity.toFixed(2);
+  if (polyMesh) polyMesh.material.opacity = polyOpacity;
+  requestRender();
+});
+
+elNodeScale.addEventListener('input', () => {
+  nodeScaleMult = parseFloat(elNodeScale.value);
+  elNodeScaleVal.textContent = `${nodeScaleMult.toFixed(1)}×`;
+  updateAllTransformsAndColors();
+});
+
+// Selection buttons
+document.getElementById('btn-sel-grow').addEventListener('click', () => {
+  const add = [];
+  for (const vi of selectedNodes) {
+    for (const nb of (doc.vertAdj[vi] || [])) add.push(nb);
+  }
+  for (const vi of add) selectedNodes.add(vi);
+  updateAllTransformsAndColors();
+});
+document.getElementById('btn-sel-shrink').addEventListener('click', () => {
+  const rem = [];
+  for (const vi of selectedNodes) {
+    const nbs = doc.vertAdj[vi] || [];
+    for (const nb of nbs) {
+      if (!selectedNodes.has(nb)) { rem.push(vi); break; }
+    }
+  }
+  for (const vi of rem) selectedNodes.delete(vi);
+  updateAllTransformsAndColors();
+});
+document.getElementById('btn-sel-all').addEventListener('click', () => {
+  for (let v = 0; v < doc.vertices.length; v++) selectedNodes.add(v);
+  updateAllTransformsAndColors();
+});
+document.getElementById('btn-sel-invert').addEventListener('click', () => {
+  for (let v = 0; v < doc.vertices.length; v++) {
+    if (selectedNodes.has(v)) selectedNodes.delete(v);
+    else selectedNodes.add(v);
+  }
+  updateAllTransformsAndColors();
+});
+document.getElementById('btn-sel-clear').addEventListener('click', () => {
+  selectedNodes.clear();
+  updateAllTransformsAndColors();
+});
+
+// Sculpt buttons
+document.getElementById('btn-sculpt-out').addEventListener('click', () => {
+  const step = Math.abs(parseFloat(document.getElementById('sculpt-step').value) || 0.08);
+  const along = document.getElementById('sculpt-axis').value;
+  displaceNodes(selectedNodes, step, along);
+});
+document.getElementById('btn-sculpt-in').addEventListener('click', () => {
+  const step = Math.abs(parseFloat(document.getElementById('sculpt-step').value) || 0.08);
+  const along = document.getElementById('sculpt-axis').value;
+  displaceNodes(selectedNodes, -step, along);
+});
+document.getElementById('btn-sculpt-smooth').addEventListener('click', () => smoothSelectedNodes(0.35));
+
+// --- AI Chat Context & Direct Mesh Studio Actions ---
+function buildAiStudioContext() {
+  const V = doc.vertices.length;
+  const E = doc.edges.length;
+  const F = doc.faces.length;
+  const selArr = Array.from(selectedNodes).sort((a, b) => a - b);
+  const fullFaces = getFullySelectedFaces();
+
+  const sideHist = {};
+  for (const fv of doc.faces) sideHist[fv.length] = (sideHist[fv.length] || 0) + 1;
+
+  // Selection centroid & detailed node list (cap at 48 nodes to keep tokens tidy)
+  let selCentroid = null;
+  if (selArr.length > 0) {
+    const c = new THREE.Vector3();
+    for (const vi of selArr) c.add(doc.vertices[vi]);
+    c.divideScalar(selArr.length);
+    selCentroid = [+c.x.toFixed(4), +c.y.toFixed(4), +c.z.toFixed(4)];
+  }
+
+  const selNodeDetails = selArr.slice(0, 48).map(vi => {
+    const v = doc.vertices[vi];
+    return { id: vi, pos: [+v.x.toFixed(4), +v.y.toFixed(4), +v.z.toFixed(4)] };
+  });
+
+  const ctx = {
+    mode: 'Net3 Detached Mesh Studio',
+    mesh: {
+      id: doc.id,
+      title: doc.title,
+      savedOnServer: doc.isSavedOnServer,
+      unsavedChanges: doc.dirty,
+      nodeCount: V,
+      linkCount: E,
+      polygonCount: F,
+      polygonSidesHistogram: sideHist,
+      avgEdgeLen: +doc.avgEdgeLen.toFixed(4)
+    },
+    selection: {
+      selectedNodeCount: selArr.length,
+      selectedNodeIds: selArr.slice(0, 120),
+      selectionCentroid: selCentroid,
+      selectedNodesSample: selNodeDetails,
+      fullySelectedFaceIds: fullFaces.slice(0, 120)
+    },
+    meshStudioActions: [
+      '{"op":"select_nodes","mode":"set|add|remove|clear|grow","nodes":[0,1,2]}',
+      '{"op":"displace_selected","along":"radial|normal|x|y|z","amount":-0.25,"falloff":"flat|bowl|smooth"}',
+      '{"op":"set_vertices","updates":[{"id":0,"pos":[x,y,z]}]}',
+      '{"op":"replace_mesh","vertices":[[x,y,z],...],"faces":[[i0,i1,i2],...]}',
+      '{"op":"save_mesh","id":"optional_new_id","title":"optional_title"}'
+    ]
+  };
+  return `Live Mesh Studio Context:\n${JSON.stringify(ctx, null, 2)}`;
+}
+
+async function handleStudioAiAction(action) {
+  const op = action.op;
+
+  if (op === 'select_nodes') {
+    const mode = action.mode || 'set';
+    const nodes = Array.isArray(action.nodes) ? action.nodes : [];
+    if (mode === 'clear') {
+      selectedNodes.clear();
+    } else if (mode === 'grow') {
+      const add = [];
+      for (const vi of selectedNodes) for (const nb of (doc.vertAdj[vi] || [])) add.push(nb);
+      for (const vi of add) selectedNodes.add(vi);
+    } else if (mode === 'set') {
+      selectedNodes.clear();
+      for (const vi of nodes) if (vi >= 0 && vi < doc.vertices.length) selectedNodes.add(vi);
+    } else if (mode === 'add') {
+      for (const vi of nodes) if (vi >= 0 && vi < doc.vertices.length) selectedNodes.add(vi);
+    } else if (mode === 'remove') {
+      for (const vi of nodes) selectedNodes.delete(vi);
+    }
+    updateAllTransformsAndColors();
+    return { ok: true, selectedNodeCount: selectedNodes.size };
+  }
+
+  if (op === 'displace_selected') {
+    const amount = typeof action.amount === 'number' ? action.amount : -0.2;
+    const along = action.along || 'radial';
+    const falloff = action.falloff || 'flat';
+    const list = Array.from(selectedNodes);
+    if (list.length === 0) return { ok: false, error: 'no_nodes_selected' };
+
+    pushUndoSnapshot();
+    const center = new THREE.Vector3();
+    for (const vi of list) center.add(doc.vertices[vi]);
+    center.divideScalar(list.length);
+
+    let maxD = 1e-6;
+    const dists = new Map();
+    for (const vi of list) {
+      const d = doc.vertices[vi].distanceTo(center);
+      dists.set(vi, d);
+      if (d > maxD) maxD = d;
+    }
+
+    const avgNorm = along === 'normal' ? computeSelectionAverageNormal(list) : null;
+    const dir = new THREE.Vector3();
+    for (const vi of list) {
+      const t = Math.min(1, dists.get(vi) / maxD);
+      let w = 1.0;
+      if (falloff === 'smooth') w = 0.5 * (1 + Math.cos(Math.PI * t));
+      else if (falloff === 'bowl') w = Math.sqrt(Math.max(0, 1 - t * t));
+
+      const v = doc.vertices[vi];
+      if (along === 'x') dir.set(1, 0, 0);
+      else if (along === 'y') dir.set(0, 1, 0);
+      else if (along === 'z') dir.set(0, 0, 1);
+      else if (along === 'normal' && avgNorm) dir.copy(avgNorm);
+      else dir.copy(v).normalize();
+
+      v.addScaledVector(dir, amount * w);
+    }
+    updateAllTransformsAndColors();
+    markDirty();
+    return { ok: true, displaced: list.length, along, amount, falloff };
+  }
+
+  if (op === 'set_vertices' && Array.isArray(action.updates)) {
+    pushUndoSnapshot();
+    let count = 0;
+    for (const u of action.updates) {
+      if (u && Number.isInteger(u.id) && u.id >= 0 && u.id < doc.vertices.length && Array.isArray(u.pos) && u.pos.length === 3) {
+        doc.vertices[u.id].set(Number(u.pos[0]), Number(u.pos[1]), Number(u.pos[2]));
+        count++;
+      }
+    }
+    updateAllTransformsAndColors();
+    markDirty();
+    return { ok: true, updatedVertices: count };
+  }
+
+  if (op === 'replace_mesh' && Array.isArray(action.vertices) && Array.isArray(action.faces)) {
+    const verts = action.vertices.map(v => new THREE.Vector3(v[0], v[1], v[2]));
+    const rawPolys = action.faces.map(fv => fv.map(i => verts[i]).filter(Boolean)).filter(p => p.length >= 3);
+    if (rawPolys.length === 0) return { ok: false, error: 'no_valid_faces' };
+    const topo = buildPolygonTopology(rawPolys, { forceConvexOutward: false, weldPrecision: 1e4 });
+    loadFromTopology(topo, {
+      id: action.id || doc.id,
+      title: action.title || doc.title,
+      isSavedOnServer: false
+    });
+    return { ok: true, nodes: doc.vertices.length, polygons: doc.faces.length };
+  }
+
+  if (op === 'save_mesh') {
+    const ok = await saveMeshToId(action.id || doc.id, action.title || doc.title);
+    return { ok, id: doc.id };
+  }
+
+  return null; // fall through to standard Net3 API handler in ai_chat.js
+}
+
+// Mount AI Architect Chat
+let aiChat = null;
+
+async function boot() {
+  initThree();
+
+  aiChat = mountAiChat({
+    startMinimized: false,
+    getLevelId: () => `mesh:${doc.id}`,
+    getContext: buildAiStudioContext,
+    executeCustomAction: handleStudioAiAction
+  });
+
+  // Load mesh from ?mesh=<id> if provided, else start with a clean Icosahedron
+  const params = new URLSearchParams(window.location.search);
+  const initMeshId = params.get('mesh');
+  if (initMeshId) {
+    if (MESH_PRESETS[initMeshId] && MESH_PRESETS[initMeshId].type !== 'custom') {
+      const topo = buildTopologyByPreset(initMeshId);
+      loadFromTopology(topo, { id: `${initMeshId}_edit`, title: `${MESH_PRESETS[initMeshId].label} (Edit)`, isSavedOnServer: false });
+    } else {
+      await openMeshById(initMeshId);
+    }
+  } else {
+    const topo = buildTopologyByPreset('ico_20');
+    loadFromTopology(topo, { id: 'untitled_ico', title: 'Untitled Icosahedron', isSavedOnServer: false });
+  }
+}
+
+window.addEventListener('load', boot);

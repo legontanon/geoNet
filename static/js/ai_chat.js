@@ -360,6 +360,8 @@ export function mountAiChat(opts = {}) {
   injectStyles();
 
   const getLevelId = opts.getLevelId || (() => 'default_level');
+  const getContext = typeof opts.getContext === 'function' ? opts.getContext : null;
+  const executeCustomAction = typeof opts.executeCustomAction === 'function' ? opts.executeCustomAction : null;
   const startMinimized = Boolean(opts.startMinimized);
 
   let settings = { ...DEFAULT_SETTINGS, ...loadJson(SETTINGS_KEY, {}) };
@@ -739,7 +741,8 @@ export function mountAiChat(opts = {}) {
           btn.className = 'n3c-action-btn';
           btn.textContent = `▶ ${act.op}${act.id ? ` (${act.id})` : ''}`;
           btn.addEventListener('click', async () => {
-            const res = await executeNet3Action(act);
+            const customRes = executeCustomAction ? await executeCustomAction(act) : null;
+            const res = customRes !== null ? customRes : await executeNet3Action(act);
             chat.messages.push({ role: 'tool', content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
             saveJson(CHATS_KEY, chatsByLevel);
             render();
@@ -784,6 +787,12 @@ export function mountAiChat(opts = {}) {
     const lvlMem = memoryByLevel[activeLevelId];
     if (lvlMem && lvlMem.trim()) {
       sysParts.push(`Level Memory (${activeLevelId}):\n${lvlMem.trim()}`);
+    }
+    if (getContext) {
+      try {
+        const liveCtx = getContext();
+        if (liveCtx && String(liveCtx).trim()) sysParts.push(String(liveCtx).trim());
+      } catch (_) {}
     }
 
     const out = [{ role: 'system', content: sysParts.join('\n\n') }];
@@ -872,7 +881,8 @@ export function mountAiChat(opts = {}) {
       if (settings.autoRunActions) {
         const actions = extractActions(reply);
         for (const act of actions) {
-          const res = await executeNet3Action(act);
+          const customRes = executeCustomAction ? await executeCustomAction(act) : null;
+          const res = customRes !== null ? customRes : await executeNet3Action(act);
           chat.messages.push({ role: 'tool', content: `[${act.op}] ${JSON.stringify(res)}` });
         }
       }

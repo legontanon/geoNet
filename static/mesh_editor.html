@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Net3 — Mesh Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+          onerror="var s=document.createElement('script');s.src='https://unpkg.com/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    body { overflow: hidden; background: #090c12; color: #e2e8f0; }
+    #studio-shell { display: flex; flex-direction: column; width: 100vw; height: 100vh; }
+    #studio-topbar {
+      height: 48px; flex-shrink: 0;
+      display: flex; align-items: center; gap: 8px; padding: 0 14px;
+      background: rgba(13, 18, 28, 0.96);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      z-index: 30;
+    }
+    #studio-main { position: relative; flex: 1; display: flex; min-height: 0; }
+    #studio-sidebar {
+      width: 280px; flex-shrink: 0; overflow-y: auto;
+      background: rgba(12, 16, 24, 0.94);
+      border-right: 1px solid rgba(148, 163, 184, 0.15);
+      padding: 12px; display: flex; flex-direction: column; gap: 12px;
+      z-index: 20;
+    }
+    #studio-viewport { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+    #canvas-container { position: absolute; inset: 0; }
+    input, select, textarea { user-select: text !important; -webkit-user-select: text !important; }
+    .ms-btn {
+      background: rgba(28, 37, 54, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: #e2e8f0; border-radius: 7px; padding: 4px 10px;
+      font-size: 11px; font-weight: 600; cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .ms-btn:hover:not(:disabled) { border-color: rgba(56, 189, 248, 0.55); color: #fff; background: rgba(45, 58, 82, 0.95); }
+    .ms-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .ms-btn.active { background: rgba(14, 165, 233, 0.22); border-color: #38bdf8; color: #7dd3fc; }
+    .ms-btn.primary { background: #10b981; border-color: #34d399; color: #022c22; }
+    .ms-btn.primary:hover { background: #34d399; color: #022c22; }
+    .ms-card {
+      background: rgba(18, 24, 36, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 11px; padding: 10px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .ms-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; }
+    .ms-input {
+      width: 100%; background: rgba(15, 21, 33, 0.96); color: #f1f5f9;
+      border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 7px;
+      padding: 5px 8px; font-size: 11px; outline: none;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .ms-input:focus { border-color: #38bdf8; }
+    .ms-modal-bg {
+      position: fixed; inset: 0; z-index: 80;
+      background: rgba(5, 8, 14, 0.72); backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .ms-modal-bg.hidden { display: none !important; }
+    .ms-modal {
+      width: 440px; max-width: 95vw; max-height: 82vh;
+      background: rgba(14, 19, 30, 0.98);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      border-radius: 16px; padding: 16px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+      display: flex; flex-direction: column; gap: 12px; overflow: hidden;
+    }
+    .ms-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 46vh; padding-right: 2px; }
+    .ms-list-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 9px; cursor: pointer;
+      background: rgba(23, 31, 46, 0.85); border: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 12px;
+    }
+    .ms-list-item:hover { border-color: #38bdf8; background: rgba(14, 165, 233, 0.14); }
+  </style>
+</head>
+<body>
+  <div id="studio-shell">
+    <!-- Top Menu Bar -->
+    <header id="studio-topbar">
+      <div class="flex items-center gap-2 mr-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]"></span>
+        <span class="text-xs font-bold tracking-wider uppercase text-slate-100">Mesh Studio</span>
+      </div>
+
+      <!-- File Actions -->
+      <div class="flex items-center gap-1.5">
+        <button id="btn-ms-new" class="ms-btn">New</button>
+        <button id="btn-ms-new-from" class="ms-btn text-sky-300">New from Existing</button>
+        <button id="btn-ms-open" class="ms-btn">Open</button>
+        <button id="btn-ms-save" class="ms-btn primary">Save</button>
+        <button id="btn-ms-save-as" class="ms-btn">Save As</button>
+      </div>
+
+      <!-- Active Document Indicator -->
+      <div class="flex items-center gap-2 ml-2 px-3 py-1 rounded-lg bg-slate-900/80 border border-slate-800 mono text-[11px]">
+        <span id="doc-id" class="text-emerald-300 font-semibold">untitled</span>
+        <span id="doc-dirty" class="hidden text-amber-400 font-bold" title="Unsaved changes">*</span>
+        <span class="text-slate-600">|</span>
+        <span id="doc-title-hdr" class="text-slate-300 truncate max-w-[180px]">Untitled Mesh</span>
+      </div>
+
+      <!-- Navigation -->
+      <div class="ml-auto flex items-center gap-1.5">
+        <button id="btn-ms-undo" class="ms-btn" title="Undo vertex edit (Ctrl+Z)" disabled>↶ Undo</button>
+        <button id="btn-ms-reset-cam" class="ms-btn" title="Reset camera view">Reset View</button>
+        <a href="./editor.html" class="ms-btn text-violet-300" style="text-decoration:none;">Level Editor</a>
+        <a href="./index.html" class="ms-btn text-sky-300" style="text-decoration:none;">Runtime</a>
+      </div>
+    </header>
+
+    <!-- Workspace -->
+    <div id="studio-main">
+      <!-- Left Inspector & Tools -->
+      <aside id="studio-sidebar">
+        <!-- Mesh Info -->
+        <div class="ms-card">
+          <div class="ms-label">1. Mesh Document</div>
+          <div class="flex flex-col gap-1.5">
+            <input id="inp-mesh-id" class="ms-input" placeholder="mesh_id" />
+            <input id="inp-mesh-title" class="ms-input" placeholder="Display Title" />
+          </div>
+          <div id="mesh-stats" class="grid grid-cols-2 gap-x-2 gap-y-1 mono text-[10px] text-slate-300 pt-1 border-t border-slate-800/80">
+            <div>Nodes: 0</div>
+            <div>Links: 0</div>
+            <div>Polys: 0</div>
+            <div>Mesh: —</div>
+          </div>
+        </div>
+
+        <!-- Display Layers -->
+        <div class="ms-card">
+          <div class="ms-label">2. Display Layers</div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button id="tog-nodes" class="ms-btn active" title="Toggle vertex spheres">Nodes</button>
+            <button id="tog-links" class="ms-btn active" title="Toggle edge pipes">Links</button>
+            <button id="tog-polys" class="ms-btn active" title="Toggle translucent polygons">Polys</button>
+          </div>
+          <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>Poly Opacity</span>
+            <input id="inp-poly-opacity" type="range" min="0.05" max="0.85" step="0.05" value="0.30" class="w-28 accent-sky-400" />
+            <span id="val-poly-opacity" class="mono text-[10px] w-7 text-right">0.30</span>
+          </label>
+          <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>Node Size</span>
+            <input id="inp-node-scale" type="range" min="0.5" max="2.2" step="0.1" value="1.0" class="w-28 accent-emerald-400" />
+            <span id="val-node-scale" class="mono text-[10px] w-7 text-right">1.0×</span>
+          </label>
+        </div>
+
+        <!-- Selection -->
+        <div class="ms-card">
+          <div class="flex items-center justify-between">
+            <span class="ms-label">3. Selection</span>
+            <span id="sel-badge" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">0 nodes</span>
+          </div>
+          <div id="sel-summary" class="mono text-[10px] text-slate-400 leading-relaxed">
+            Click any node sphere or polygon surface to add/remove nodes.
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-sel-grow" class="ms-btn text-amber-300">+ Grow Ring</button>
+            <button id="btn-sel-shrink" class="ms-btn">- Shrink</button>
+            <button id="btn-sel-all" class="ms-btn">Select All</button>
+            <button id="btn-sel-invert" class="ms-btn">Invert</button>
+          </div>
+          <button id="btn-sel-clear" class="ms-btn text-rose-300">Clear Selection (Esc)</button>
+        </div>
+
+        <!-- Direct Sculpt Tools -->
+        <div class="ms-card">
+          <div class="ms-label">4. Sculpt Selected Nodes</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <select id="sculpt-axis" class="ms-input">
+              <option value="radial">Along: Radial</option>
+              <option value="normal">Along: Normal</option>
+              <option value="x">Along: +X</option>
+              <option value="y">Along: +Y</option>
+              <option value="z">Along: +Z</option>
+            </select>
+            <input id="sculpt-step" class="ms-input" type="number" step="0.02" value="0.08" title="Displacement step" />
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-sculpt-in" class="ms-btn text-sky-300">↓ Push In</button>
+            <button id="btn-sculpt-out" class="ms-btn text-emerald-300">↑ Pull Out</button>
+          </div>
+          <button id="btn-sculpt-smooth" class="ms-btn" title="Laplacian smooth selected vertices toward neighbors">Smooth Selected</button>
+        </div>
+
+        <div class="mt-auto text-[10px] text-slate-500 leading-relaxed border-t border-slate-800/80 pt-2">
+          <div><span class="kbd">Click Node</span> Toggle vertex</div>
+          <div><span class="kbd">Click Poly</span> Add/remove face vertices</div>
+          <div><span class="kbd">Drag</span> Orbit · <span class="kbd">Wheel</span> Zoom</div>
+        </div>
+      </aside>
+
+      <!-- 3D Viewport -->
+      <main id="studio-viewport">
+        <div id="canvas-container"></div>
+        <div id="hover-readout" class="hidden fixed bottom-4 left-[296px] z-20 pointer-events-none hud-panel rounded-lg px-2.5 py-1 text-[11px] mono text-sky-300"></div>
+        <div id="toast" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 transition-opacity duration-200 hud-panel rounded-lg px-3.5 py-2 text-xs text-slate-200"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Open Mesh -->
+  <div id="modal-open" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">Open Saved Mesh</strong>
+        <button class="ms-btn" data-close="modal-open">✕</button>
+      </div>
+      <input id="open-search" class="ms-input" placeholder="Filter saved meshes..." />
+      <div id="open-list" class="ms-list"></div>
+    </div>
+  </div>
+
+  <!-- Modal: New from Existing -->
+  <div id="modal-new-from" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">New Mesh from Existing</strong>
+        <button class="ms-btn" data-close="modal-new-from">✕</button>
+      </div>
+      <div class="text-[11px] text-slate-400">Clone any built-in preset or saved mesh into a fresh editable polygon mesh.</div>
+      <input id="newfrom-search" class="ms-input" placeholder="Search presets or saved meshes..." />
+      <div id="newfrom-list" class="ms-list"></div>
+    </div>
+  </div>
+
+  <!-- Modal: New Blank Primitive -->
+  <div id="modal-new" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">Create New Mesh</strong>
+        <button class="ms-btn" data-close="modal-new">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>Mesh ID</span>
+          <input id="new-id" class="ms-input" placeholder="my_mesh" />
+        </label>
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>Title</span>
+          <input id="new-title" class="ms-input" placeholder="My Mesh" />
+        </label>
+      </div>
+      <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+        <span>Starter Geometry</span>
+        <select id="new-starter" class="ms-input">
+          <option value="ico_20">Icosahedron (20 tri · 12 nodes)</option>
+          <option value="dodec_12">Dodecahedron (12 pent · 20 nodes)</option>
+          <option value="cube_54">Square Cube 3x3 (54 quad · 56 nodes)</option>
+          <option value="geo_80">Geodesic Sphere (80 tri · 42 nodes)</option>
+          <option value="geo_180">Geodesic Sphere (180 tri · 92 nodes)</option>
+          <option value="bevel_56">Beveled Cube (56 faces · 56 nodes)</option>
+        </select>
+      </label>
+      <div class="flex justify-end gap-2 pt-1">
+        <button class="ms-btn" data-close="modal-new">Cancel</button>
+        <button id="btn-new-confirm" class="ms-btn primary">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Save As -->
+  <div id="modal-save-as" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">Save Mesh As</strong>
+        <button class="ms-btn" data-close="modal-save-as">✕</button>
+      </div>
+      <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+        <span>New Mesh ID (letters, numbers, _ or -)</span>
+        <input id="saveas-id" class="ms-input" placeholder="e.g. death_star_v2" />
+      </label>
+      <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+        <span>Display Title</span>
+        <input id="saveas-title" class="ms-input" placeholder="Death Star v2" />
+      </label>
+      <div class="flex justify-end gap-2 pt-1">
+        <button class="ms-btn" data-close="modal-save-as">Cancel</button>
+        <button id="btn-saveas-confirm" class="ms-btn primary">Save Copy</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/mesh_studio.js"></script>
+</body>
+</html>
