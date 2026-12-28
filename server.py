@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -28,6 +30,7 @@ OBJECT_KINDS = {
     "dive_anims": "diveAnim",
     "end_anims": "endAnim",
     "loggers": "logger",
+    "meshes": "mesh",
 }
 
 LEVEL_SLOTS = {
@@ -126,6 +129,13 @@ def resolve_level_spec(level_obj: dict) -> dict:
     for slot_name, kind_plural in LEVEL_SLOTS.items():
         if slot_name in level_obj and level_obj[slot_name] is not None:
             resolved[slot_name] = resolve_slot(kind_plural, level_obj[slot_name])
+    board = resolved.get("board")
+    if isinstance(board, dict):
+        mid = board.get("meshId")
+        if isinstance(mid, str) and not board.get("customMesh"):
+            custom_mesh = read_object("meshes", mid)
+            if custom_mesh is not None:
+                board["customMesh"] = custom_mesh
     return resolved
 
 
@@ -153,6 +163,13 @@ def build_ai_schema() -> dict:
             "sse_stream": "GET /api/events",
         },
         "schemas": {
+            "mesh": {
+                "formats": ["voxels", "polygons", "obj"],
+                "voxels_fields": {"voxels": "[x,y,z][]", "style": "beveled|square", "sub": "1..3"},
+                "polygons_fields": {"vertices": "[x,y,z][]", "faces": "int[][]"},
+                "obj_fields": {"obj": "Wavefront .obj text"},
+                "note": "Save to /api/objects/meshes/{id} then reference id as board.meshId!",
+            },
             "board": {
                 "fields": ["id", "meshId", "source"],
                 "source_types": {
@@ -418,6 +435,32 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+
+        if path == "/api/ai/proxy":
+            try:
+                body = self._read_json_body()
+                target_url = str(body.get("url", "")).strip()
+                if not (target_url.startswith("http://") or target_url.startswith("https://")):
+                    raise ValueError("Model URL must start with http:// or https://")
+                payload_bytes = json.dumps(body.get("payload", {})).encode("utf-8")
+                headers = {"Content-Type": "application/json"}
+                api_key = str(body.get("apiKey", "")).strip()
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                req = urllib.request.Request(target_url, data=payload_bytes, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    resp_bytes = resp.read()
+                    self.send_response(resp.status)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                self._send_json(exc.code, {"ok": False, "error": f"HTTP {exc.code}: {err_body[:400]}"})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+            return
 
         if path == "/api/ai/preview":
             try:

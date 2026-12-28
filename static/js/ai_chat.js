@@ -1,0 +1,855 @@
+// Net3 Local AI Architect — Floating, minimizable chat client with per-level threads,
+// settings (Model URL, System Message, Global & Level Memory), and live Net3 API actions.
+
+const SETTINGS_KEY = 'net3_ai_settings_v1';
+const CHATS_KEY = 'net3_ai_chats_v1';
+const MEMORY_KEY = 'net3_ai_level_memory_v1';
+
+export const DEFAULT_SYSTEM_PROMPT = `You are the Net3 Level Architect AI.
+A Net3 level is composed of 6 modular objects plus custom 3D meshes:
+0. mesh      (kind: "meshes" — format: "voxels" {voxels:[[x,y,z],...], style:"beveled"|"square", sub:1..3} OR "polygons" {vertices, faces} OR "obj" {obj})
+1. board     (meshId + source: seed | masks | edges)
+2. shakeup   (strategy: random_away | bfs_ring | exact_masks | none, preLockedFaces)
+3. theme     (colors hex map + materials: tileRoughness, pipeRoughness)
+4. diveAnim  (type: zoom_spin | unscramble_reveal | instant, durationMs, startZoom, endZoom, spinRad)
+5. endAnim   (type: power_wave | celebrate_orbit | none, durationMs, waveSpeedMsPerRing, orbitSpeed)
+6. logger    (enabled, profile: full | summary_only | silent, captureEvents, tags)
+
+You can directly create, inspect, patch, and live-preview objects in the running Net3 engine by outputting one or more fenced JSON blocks labeled net3-action:
+
+\`\`\`net3-action
+{
+  "op": "list_objects | get_object | put_object | patch_object | delete_object | get_schema | preview_level",
+  "kind": "meshes | levels | boards | shakeups | themes | dive_anims | end_anims | loggers",
+  "id": "object_id",
+  "data": { }
+}
+\`\`\`
+
+For preview_level, pass {"op":"preview_level","id":"<level_id>"} or {"op":"preview_level","data":{...inline level spec...}}.
+Always keep explanations concise and preview your changes so the user sees them live in 3D.`;
+
+const DEFAULT_SETTINGS = {
+  modelUrl: 'http://127.0.0.1:11434/v1/chat/completions',
+  modelName: 'qwen2.5-coder:7b',
+  apiKey: '',
+  temperature: 0.4,
+  useProxy: true,
+  autoRunActions: true,
+  maxHistory: 16,
+  systemMessage: DEFAULT_SYSTEM_PROMPT,
+  globalMemory: ''
+};
+
+function makeId(prefix = 'chat') {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function saveJson(key, val) {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch (_) {}
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function formatMessageHtml(text) {
+  // Minimal safe formatter: fenced code blocks + inline code + line breaks
+  const parts = String(text || '').split(/(```[\s\S]*?```)/g);
+  return parts.map(part => {
+    if (part.startsWith('```') && part.endsWith('```')) {
+      const inner = part.slice(3, -3);
+      const nl = inner.indexOf('\n');
+      const lang = nl > -1 ? inner.slice(0, nl).trim() : '';
+      const code = nl > -1 ? inner.slice(nl + 1) : inner;
+      return `<pre class="n3c-code"><div class="n3c-code-lang">${escapeHtml(lang || 'code')}</div><code>${escapeHtml(code.trim())}</code></pre>`;
+    }
+    return escapeHtml(part)
+      .replace(/`([^`]+)`/g, '<code class="n3c-inline-code">$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\n/g, '<br>');
+  }).join('');
+}
+
+function extractActions(text) {
+  const actions = [];
+  const re = /```(?:net3-action|json-action)\s*\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      if (Array.isArray(parsed)) actions.push(...parsed);
+      else if (parsed && typeof parsed === 'object') actions.push(parsed);
+    } catch (_) {}
+  }
+  return actions;
+}
+
+async function executeNet3Action(action) {
+  const op = action.op;
+  const kind = action.kind;
+  const id = action.id;
+  const data = action.data || action.payload || {};
+
+  if (op === 'get_schema') {
+    const r = await fetch('/api/ai/schema');
+    return await r.json();
+  }
+  if (op === 'list_objects') {
+    const r = await fetch(`/api/objects/${encodeURIComponent(kind)}`);
+    return await r.json();
+  }
+  if (op === 'get_object') {
+    const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`);
+    return await r.json();
+  }
+  if (op === 'put_object') {
+    const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    const out = await r.json();
+    if (kind === 'meshes' && out.ok) window.dispatchEvent(new CustomEvent('net3:mesh-updated', { detail: { id } }));
+    return out;
+  }
+  if (op === 'patch_object') {
+    const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    return await r.json();
+  }
+  if (op === 'delete_object') {
+    const r = await fetch(`/api/objects/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    return await r.json();
+  }
+  if (op === 'preview_level') {
+    const body = id ? { levelId: id } : { spec: data };
+    const r = await fetch('/api/ai/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return await r.json();
+  }
+  return { ok: false, error: `Unknown op: ${op}` };
+}
+
+function injectStyles() {
+  if (document.getElementById('net3-ai-chat-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'net3-ai-chat-styles';
+  style.textContent = `
+    .n3c-pill {
+      position: fixed; right: 16px; bottom: 16px; z-index: 60;
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 9999px;
+      background: rgba(15, 20, 30, 0.92); color: #e2e8f0;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(12px); cursor: pointer;
+      font: 600 12px/1 'Inter', system-ui, sans-serif;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .n3c-pill:hover { transform: translateY(-1px); border-color: #38bdf8; }
+    .n3c-pill.hidden, .n3c-win.hidden { display: none !important; }
+    .n3c-dot { width: 8px; height: 8px; border-radius: 9999px; background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
+
+    .n3c-win {
+      position: fixed; right: 18px; bottom: 18px; z-index: 60;
+      width: 390px; max-width: calc(100vw - 24px);
+      height: 540px; max-height: calc(100vh - 32px);
+      display: flex; flex-direction: column; overflow: hidden;
+      border-radius: 16px;
+      background: rgba(13, 17, 25, 0.94); color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(14px);
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .n3c-header {
+      display: flex; align-items: center; gap: 6px;
+      padding: 9px 10px;
+      background: rgba(20, 27, 40, 0.95);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      cursor: grab; user-select: none;
+    }
+    .n3c-header:active { cursor: grabbing; }
+    .n3c-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .n3c-title { font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .n3c-sub { font-size: 10px; color: #94a3b8; font-family: 'JetBrains Mono', monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .n3c-icon-btn {
+      background: rgba(30, 41, 59, 0.85); color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 8px; padding: 4px 8px; font-size: 12px;
+      cursor: pointer; line-height: 1.2; transition: all 0.12s ease;
+    }
+    .n3c-icon-btn:hover { background: rgba(51, 65, 85, 0.95); color: #fff; border-color: rgba(56, 189, 248, 0.5); }
+    .n3c-icon-btn.active { background: rgba(14, 165, 233, 0.22); color: #38bdf8; border-color: rgba(56, 189, 248, 0.65); }
+
+    .n3c-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+    /* Chat List Menu Drawer */
+    .n3c-menu {
+      position: absolute; inset: 0; z-index: 10;
+      background: rgba(11, 15, 23, 0.98);
+      display: flex; flex-direction: column; padding: 12px; gap: 10px;
+    }
+    .n3c-menu.hidden { display: none; }
+    .n3c-menu-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .n3c-chat-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 10px; cursor: pointer;
+      background: rgba(23, 30, 44, 0.8); border: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 12px; color: #cbd5e1;
+    }
+    .n3c-chat-item:hover { border-color: rgba(56, 189, 248, 0.45); color: #fff; }
+    .n3c-chat-item.active { background: rgba(14, 165, 233, 0.16); border-color: rgba(56, 189, 248, 0.6); color: #e0f2fe; }
+    .n3c-chat-del { background: transparent; border: 0; color: #94a3b8; cursor: pointer; padding: 2px 5px; border-radius: 4px; font-size: 11px; }
+    .n3c-chat-del:hover { color: #fb7185; background: rgba(244, 63, 94, 0.15); }
+
+    /* Settings Panel */
+    .n3c-settings {
+      position: absolute; inset: 0; z-index: 12;
+      background: rgba(11, 15, 23, 0.99);
+      overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+      font-size: 11px;
+    }
+    .n3c-settings.hidden { display: none; }
+    .n3c-field { display: flex; flex-direction: column; gap: 4px; }
+    .n3c-field label { color: #94a3b8; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+    .n3c-input, .n3c-textarea {
+      width: 100%; background: rgba(22, 29, 43, 0.95); color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px;
+      padding: 6px 8px; font-size: 11px; outline: none;
+      font-family: 'JetBrains Mono', monospace;
+      user-select: text; -webkit-user-select: text;
+    }
+    .n3c-input:focus, .n3c-textarea:focus { border-color: #38bdf8; }
+
+    /* Messages Pane */
+    .n3c-msgs {
+      flex: 1; overflow-y: auto; padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+      font-size: 12px; line-height: 1.45;
+      user-select: text; -webkit-user-select: text;
+    }
+    .n3c-empty {
+      margin: auto; text-align: center; color: #94a3b8;
+      display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px;
+    }
+    .n3c-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 4px; }
+    .n3c-chip {
+      background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+      color: #cbd5e1; border-radius: 9999px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+    }
+    .n3c-chip:hover { border-color: #38bdf8; color: #fff; }
+
+    .n3c-msg { max-width: 92%; padding: 8px 10px; border-radius: 12px; word-break: break-word; }
+    .n3c-msg.user { align-self: flex-end; background: rgba(14, 165, 233, 0.22); border: 1px solid rgba(56, 189, 248, 0.35); color: #f0f9ff; }
+    .n3c-msg.assistant { align-self: flex-start; background: rgba(24, 32, 48, 0.92); border: 1px solid rgba(148, 163, 184, 0.16); color: #e2e8f0; }
+    .n3c-msg.tool { align-self: stretch; max-width: 100%; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(52, 211, 153, 0.28); color: #a7f3d0; font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+    .n3c-msg.error { align-self: stretch; max-width: 100%; background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(251, 113, 133, 0.35); color: #fecdd3; font-size: 11px; }
+
+    .n3c-code {
+      margin: 6px 0; padding: 6px 8px; border-radius: 8px;
+      background: rgba(8, 11, 18, 0.95); border: 1px solid rgba(148, 163, 184, 0.18);
+      overflow-x: auto; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #cbd5e1;
+    }
+    .n3c-code-lang { font-size: 9px; text-transform: uppercase; color: #64748b; margin-bottom: 3px; }
+    .n3c-inline-code { background: rgba(15, 23, 42, 0.9); padding: 1px 4px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #7dd3fc; }
+
+    .n3c-action-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .n3c-action-btn {
+      background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: 600; cursor: pointer;
+    }
+    .n3c-action-btn:hover { background: rgba(56, 189, 248, 0.32); color: #fff; }
+
+    /* Composer */
+    .n3c-composer {
+      display: flex; gap: 6px; padding: 8px 10px;
+      background: rgba(16, 22, 34, 0.95);
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .n3c-composer textarea {
+      flex: 1; resize: none; height: 38px; max-height: 110px;
+      background: rgba(24, 32, 48, 0.95); color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 10px;
+      padding: 8px 10px; font-size: 12px; outline: none;
+      font-family: 'Inter', system-ui, sans-serif;
+      user-select: text; -webkit-user-select: text;
+    }
+    .n3c-composer textarea:focus { border-color: #38bdf8; }
+    .n3c-send {
+      background: #0ea5e9; color: #082f49; border: 0; border-radius: 10px;
+      padding: 0 13px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .n3c-send:hover { background: #38bdf8; }
+    .n3c-send:disabled { opacity: 0.5; cursor: not-allowed; }
+  `;
+  document.head.appendChild(style);
+}
+
+export function mountAiChat(opts = {}) {
+  injectStyles();
+
+  const getLevelId = opts.getLevelId || (() => 'default_level');
+  const startMinimized = Boolean(opts.startMinimized);
+
+  let settings = { ...DEFAULT_SETTINGS, ...loadJson(SETTINGS_KEY, {}) };
+  let chatsByLevel = loadJson(CHATS_KEY, {});
+  let memoryByLevel = loadJson(MEMORY_KEY, {});
+  let activeLevelId = getLevelId() || 'default_level';
+  let activeChatId = null;
+  let busy = false;
+  let abortCtrl = null;
+
+  function ensureLevelChats(levelId) {
+    if (!Array.isArray(chatsByLevel[levelId]) || chatsByLevel[levelId].length === 0) {
+      const first = { id: makeId('chat'), title: 'New Chat', updatedAt: Date.now(), messages: [] };
+      chatsByLevel[levelId] = [first];
+      saveJson(CHATS_KEY, chatsByLevel);
+    }
+    return chatsByLevel[levelId];
+  }
+
+  function getActiveChat() {
+    const list = ensureLevelChats(activeLevelId);
+    let chat = list.find(c => c.id === activeChatId);
+    if (!chat) {
+      chat = list[0];
+      activeChatId = chat.id;
+    }
+    return chat;
+  }
+
+  // --- DOM Construction ---
+  const pill = document.createElement('button');
+  pill.className = 'n3c-pill' + (startMinimized ? '' : ' hidden');
+  pill.innerHTML = `<span class="n3c-dot"></span><span>AI Architect</span><span class="n3c-sub" id="n3c-pill-lvl"></span>`;
+
+  const win = document.createElement('section');
+  win.className = 'n3c-win' + (startMinimized ? ' hidden' : '');
+  win.innerHTML = `
+    <div class="n3c-header" id="n3c-drag-handle">
+      <button class="n3c-icon-btn" id="n3c-btn-menu" title="Chats for this level">☰</button>
+      <div class="n3c-title-wrap">
+        <div class="n3c-title" id="n3c-chat-title">New Chat</div>
+        <div class="n3c-sub" id="n3c-level-badge">level: default</div>
+      </div>
+      <button class="n3c-icon-btn" id="n3c-btn-new-top" title="New chat in this level">＋</button>
+      <button class="n3c-icon-btn" id="n3c-btn-settings" title="Model, System Message &amp; Memory">⚙</button>
+      <button class="n3c-icon-btn" id="n3c-btn-min" title="Minimize">―</button>
+    </div>
+
+    <div class="n3c-body">
+      <!-- Per-Level Chat List Menu -->
+      <div class="n3c-menu hidden" id="n3c-menu">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#f8fafc;">Level Chats</div>
+            <div class="n3c-sub" id="n3c-menu-lvl"></div>
+          </div>
+          <button class="n3c-icon-btn" id="n3c-btn-new-menu" style="color:#7dd3fc;">+ New Chat</button>
+        </div>
+        <div class="n3c-menu-list" id="n3c-menu-list"></div>
+      </div>
+
+      <!-- Settings Panel (Model URL, System Message, Memory) -->
+      <div class="n3c-settings hidden" id="n3c-settings">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <strong style="font-size:12px;color:#f8fafc;">AI Settings &amp; Memory</strong>
+          <button class="n3c-icon-btn" id="n3c-btn-settings-close">Done</button>
+        </div>
+
+        <div class="n3c-field">
+          <label>Model URL (OpenAI-compatible)</label>
+          <input id="n3c-set-url" class="n3c-input" type="text" placeholder="http://127.0.0.1:11434/v1/chat/completions" />
+          <div style="display:flex;gap:5px;margin-top:2px;">
+            <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:11434/v1/chat/completions" style="font-size:10px;padding:2px 6px;">Ollama :11434</button>
+            <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:1234/v1/chat/completions" style="font-size:10px;padding:2px 6px;">LM Studio :1234</button>
+            <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:8081/v1/chat/completions" style="font-size:10px;padding:2px 6px;">llama.cpp :8081</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 78px;gap:8px;">
+          <div class="n3c-field">
+            <label>Model Name</label>
+            <input id="n3c-set-model" class="n3c-input" type="text" placeholder="qwen2.5-coder:7b" />
+          </div>
+          <div class="n3c-field">
+            <label>Temp</label>
+            <input id="n3c-set-temp" class="n3c-input" type="number" min="0" max="2" step="0.1" />
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 86px;gap:8px;">
+          <div class="n3c-field">
+            <label>API Key (optional)</label>
+            <input id="n3c-set-key" class="n3c-input" type="password" placeholder="optional bearer token" />
+          </div>
+          <div class="n3c-field">
+            <label>History Turns</label>
+            <input id="n3c-set-hist" class="n3c-input" type="number" min="2" max="50" step="1" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;align-items:center;color:#cbd5e1;">
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
+            <input id="n3c-set-proxy" type="checkbox" /> Local Proxy (/api/ai/proxy)
+          </label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
+            <input id="n3c-set-autorun" type="checkbox" /> Auto-run Actions
+          </label>
+        </div>
+
+        <div class="n3c-field">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label>System Message</label>
+            <button type="button" class="n3c-icon-btn" id="n3c-btn-reset-sys" style="font-size:10px;padding:2px 6px;">Reset Default</button>
+          </div>
+          <textarea id="n3c-set-sys" class="n3c-textarea" rows="5"></textarea>
+        </div>
+
+        <div class="n3c-field">
+          <label>Level Memory (<span id="n3c-mem-lvl-label"></span>)</label>
+          <textarea id="n3c-set-lvl-mem" class="n3c-textarea" rows="3" placeholder="Persistent notes &amp; constraints remembered for this level..."></textarea>
+        </div>
+
+        <div class="n3c-field">
+          <label>Global Memory (All Levels)</label>
+          <textarea id="n3c-set-glob-mem" class="n3c-textarea" rows="3" placeholder="Overarching art style, difficulty preferences, recurring motifs..."></textarea>
+        </div>
+      </div>
+
+      <!-- Chat Messages -->
+      <div class="n3c-msgs" id="n3c-msgs"></div>
+
+      <!-- Input Composer -->
+      <div class="n3c-composer">
+        <textarea id="n3c-input" placeholder="Ask AI to build or modify this level... (Enter to send)"></textarea>
+        <button class="n3c-send" id="n3c-send">Send</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(pill);
+  document.body.appendChild(win);
+
+  // --- Element Refs ---
+  const elPillLvl = pill.querySelector('#n3c-pill-lvl');
+  const elDrag = win.querySelector('#n3c-drag-handle');
+  const elChatTitle = win.querySelector('#n3c-chat-title');
+  const elLevelBadge = win.querySelector('#n3c-level-badge');
+  const elBtnMenu = win.querySelector('#n3c-btn-menu');
+  const elBtnSettings = win.querySelector('#n3c-btn-settings');
+  const elMenu = win.querySelector('#n3c-menu');
+  const elMenuLvl = win.querySelector('#n3c-menu-lvl');
+  const elMenuList = win.querySelector('#n3c-menu-list');
+  const elSettings = win.querySelector('#n3c-settings');
+  const elMsgs = win.querySelector('#n3c-msgs');
+  const elInput = win.querySelector('#n3c-input');
+  const elSend = win.querySelector('#n3c-send');
+
+  const elSetUrl = win.querySelector('#n3c-set-url');
+  const elSetModel = win.querySelector('#n3c-set-model');
+  const elSetTemp = win.querySelector('#n3c-set-temp');
+  const elSetKey = win.querySelector('#n3c-set-key');
+  const elSetHist = win.querySelector('#n3c-set-hist');
+  const elSetProxy = win.querySelector('#n3c-set-proxy');
+  const elSetAutoRun = win.querySelector('#n3c-set-autorun');
+  const elSetSys = win.querySelector('#n3c-set-sys');
+  const elSetLvlMem = win.querySelector('#n3c-set-lvl-mem');
+  const elSetGlobMem = win.querySelector('#n3c-set-glob-mem');
+  const elMemLvlLabel = win.querySelector('#n3c-mem-lvl-label');
+
+  // --- Draggable Floating Window ---
+  let dragging = false;
+  let dragOffX = 0, dragOffY = 0;
+
+  elDrag.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true;
+    const rect = win.getBoundingClientRect();
+    win.style.left = `${rect.left}px`;
+    win.style.top = `${rect.top}px`;
+    win.style.right = 'auto';
+    win.style.bottom = 'auto';
+    dragOffX = e.clientX - rect.left;
+    dragOffY = e.clientY - rect.top;
+    elDrag.setPointerCapture(e.pointerId);
+  });
+
+  elDrag.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const maxL = Math.max(8, window.innerWidth - win.offsetWidth - 8);
+    const maxT = Math.max(8, window.innerHeight - win.offsetHeight - 8);
+    const left = Math.min(maxL, Math.max(8, e.clientX - dragOffX));
+    const top = Math.min(maxT, Math.max(8, e.clientY - dragOffY));
+    win.style.left = `${left}px`;
+    win.style.top = `${top}px`;
+  });
+
+  elDrag.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    try { elDrag.releasePointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  // --- Minimize / Restore ---
+  win.querySelector('#n3c-btn-min').addEventListener('click', () => {
+    win.classList.add('hidden');
+    pill.classList.remove('hidden');
+  });
+  pill.addEventListener('click', () => {
+    pill.classList.add('hidden');
+    win.classList.remove('hidden');
+    syncLevelContext();
+    elInput.focus();
+  });
+
+  // --- Settings Sync ---
+  function loadSettingsIntoUI() {
+    elSetUrl.value = settings.modelUrl;
+    elSetModel.value = settings.modelName;
+    elSetTemp.value = String(settings.temperature);
+    elSetKey.value = settings.apiKey;
+    elSetHist.value = String(settings.maxHistory);
+    elSetProxy.checked = Boolean(settings.useProxy);
+    elSetAutoRun.checked = Boolean(settings.autoRunActions);
+    elSetSys.value = settings.systemMessage;
+    elSetGlobMem.value = settings.globalMemory || '';
+    elMemLvlLabel.textContent = activeLevelId;
+    elSetLvlMem.value = memoryByLevel[activeLevelId] || '';
+  }
+
+  function persistSettingsFromUI() {
+    settings.modelUrl = elSetUrl.value.trim() || DEFAULT_SETTINGS.modelUrl;
+    settings.modelName = elSetModel.value.trim() || DEFAULT_SETTINGS.modelName;
+    settings.temperature = Math.max(0, Math.min(2, parseFloat(elSetTemp.value) || 0.4));
+    settings.apiKey = elSetKey.value;
+    settings.maxHistory = Math.max(2, Math.min(50, parseInt(elSetHist.value, 10) || 16));
+    settings.useProxy = elSetProxy.checked;
+    settings.autoRunActions = elSetAutoRun.checked;
+    settings.systemMessage = elSetSys.value;
+    settings.globalMemory = elSetGlobMem.value;
+    memoryByLevel[activeLevelId] = elSetLvlMem.value;
+    saveJson(SETTINGS_KEY, settings);
+    saveJson(MEMORY_KEY, memoryByLevel);
+  }
+
+  for (const el of [elSetUrl, elSetModel, elSetTemp, elSetKey, elSetHist, elSetProxy, elSetAutoRun, elSetSys, elSetLvlMem, elSetGlobMem]) {
+    el.addEventListener('change', persistSettingsFromUI);
+  }
+  elSettings.querySelectorAll('button[data-url]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      elSetUrl.value = btn.dataset.url;
+      persistSettingsFromUI();
+    });
+  });
+  win.querySelector('#n3c-btn-reset-sys').addEventListener('click', () => {
+    elSetSys.value = DEFAULT_SYSTEM_PROMPT;
+    persistSettingsFromUI();
+  });
+
+  function toggleMenu(force) {
+    const open = force !== undefined ? force : elMenu.classList.contains('hidden');
+    elMenu.classList.toggle('hidden', !open);
+    elBtnMenu.classList.toggle('active', open);
+    if (open) {
+      elSettings.classList.add('hidden');
+      elBtnSettings.classList.remove('active');
+      renderChatList();
+    }
+  }
+
+  function toggleSettings(force) {
+    const open = force !== undefined ? force : elSettings.classList.contains('hidden');
+    elSettings.classList.toggle('hidden', !open);
+    elBtnSettings.classList.toggle('active', open);
+    if (open) {
+      elMenu.classList.add('hidden');
+      elBtnMenu.classList.remove('active');
+      loadSettingsIntoUI();
+    } else {
+      persistSettingsFromUI();
+    }
+  }
+
+  elBtnMenu.addEventListener('click', () => toggleMenu());
+  elBtnSettings.addEventListener('click', () => toggleSettings());
+  win.querySelector('#n3c-btn-settings-close').addEventListener('click', () => toggleSettings(false));
+
+  function createNewChat() {
+    const list = ensureLevelChats(activeLevelId);
+    const chat = { id: makeId('chat'), title: 'New Chat', updatedAt: Date.now(), messages: [] };
+    list.unshift(chat);
+    activeChatId = chat.id;
+    saveJson(CHATS_KEY, chatsByLevel);
+    toggleMenu(false);
+    render();
+    elInput.focus();
+  }
+
+  win.querySelector('#n3c-btn-new-top').addEventListener('click', createNewChat);
+  win.querySelector('#n3c-btn-new-menu').addEventListener('click', createNewChat);
+
+  function renderChatList() {
+    const list = ensureLevelChats(activeLevelId);
+    elMenuLvl.textContent = `scope: ${activeLevelId}`;
+    elMenuList.innerHTML = '';
+
+    for (const chat of list) {
+      const row = document.createElement('div');
+      row.className = 'n3c-chat-item' + (chat.id === activeChatId ? ' active' : '');
+      const count = chat.messages.length;
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(chat.title)}</div>
+          <div class="n3c-sub">${count} msg${count === 1 ? '' : 's'}</div>
+        </div>
+        <button class="n3c-chat-del" title="Delete chat">✕</button>
+      `;
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.n3c-chat-del')) {
+          const idx = list.findIndex(c => c.id === chat.id);
+          if (idx !== -1) list.splice(idx, 1);
+          if (list.length === 0) ensureLevelChats(activeLevelId);
+          if (activeChatId === chat.id) activeChatId = chatsByLevel[activeLevelId][0].id;
+          saveJson(CHATS_KEY, chatsByLevel);
+          renderChatList();
+          render();
+          return;
+        }
+        activeChatId = chat.id;
+        toggleMenu(false);
+        render();
+      });
+      elMenuList.appendChild(row);
+    }
+  }
+
+  function render() {
+    const chat = getActiveChat();
+    elChatTitle.textContent = chat.title;
+    elLevelBadge.textContent = `level: ${activeLevelId}`;
+    elPillLvl.textContent = activeLevelId;
+
+    elMsgs.innerHTML = '';
+    if (chat.messages.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'n3c-empty';
+      empty.innerHTML = `
+        <div style="font-size:13px;font-weight:700;color:#e2e8f0;">Net3 AI Architect</div>
+        <div style="font-size:11px;max-width:270px;">Create or tweak boards, shakeups, themes, dive/end animations, and loggers for <span class="n3c-inline-code">${escapeHtml(activeLevelId)}</span>.</div>
+        <div class="n3c-chips">
+          <button class="n3c-chip" data-prompt="List all existing levels and themes in the object store.">List objects</button>
+          <button class="n3c-chip" data-prompt="Create a dark synthwave theme and preview it on a Beveled Cube level.">Synthwave Cube</button>
+          <button class="n3c-chip" data-prompt="Create a custom beveled voxel mesh of a small sci-fi rover (meshes/ai_rover), then create a level using it and preview it live.">Build Voxel Rover</button>
+        </div>
+      `;
+      empty.querySelectorAll('.n3c-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          elInput.value = btn.dataset.prompt;
+          sendMessage();
+        });
+      });
+      elMsgs.appendChild(empty);
+      return;
+    }
+
+    for (const msg of chat.messages) {
+      const div = document.createElement('div');
+      div.className = `n3c-msg ${msg.role}`;
+      div.innerHTML = formatMessageHtml(msg.content);
+
+      if (msg.role === 'assistant') {
+        const actions = extractActions(msg.content);
+        if (actions.length > 0) {
+          const bar = document.createElement('div');
+          bar.className = 'n3c-action-bar';
+          actions.forEach((act, idx) => {
+            const btn = document.createElement('button');
+            btn.className = 'n3c-action-btn';
+            btn.textContent = `▶ ${act.op}${act.id ? ` (${act.id})` : ''}`;
+            btn.addEventListener('click', async () => {
+              const res = await executeNet3Action(act);
+              chat.messages.push({ role: 'tool', content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
+              saveJson(CHATS_KEY, chatsByLevel);
+              render();
+            });
+            bar.appendChild(btn);
+          });
+          div.appendChild(bar);
+        }
+      }
+      elMsgs.appendChild(div);
+    }
+    elMsgs.scrollTop = elMsgs.scrollHeight;
+  }
+
+  function buildPromptMessages(chat) {
+    const sysParts = [settings.systemMessage || DEFAULT_SYSTEM_PROMPT];
+    sysParts.push(`Active Level Context: ${activeLevelId}`);
+    if (settings.globalMemory && settings.globalMemory.trim()) {
+      sysParts.push(`Global Memory:\n${settings.globalMemory.trim()}`);
+    }
+    const lvlMem = memoryByLevel[activeLevelId];
+    if (lvlMem && lvlMem.trim()) {
+      sysParts.push(`Level Memory (${activeLevelId}):\n${lvlMem.trim()}`);
+    }
+
+    const out = [{ role: 'system', content: sysParts.join('\n\n') }];
+    const recent = chat.messages.slice(-settings.maxHistory);
+    for (const m of recent) {
+      if (m.role === 'user' || m.role === 'assistant') {
+        out.push({ role: m.role, content: m.content });
+      } else if (m.role === 'tool') {
+        out.push({ role: 'user', content: `Net3 API Tool Result:\n${m.content}` });
+      }
+    }
+    return out;
+  }
+
+  async function callLocalModel(messages) {
+    const payload = {
+      model: settings.modelName,
+      messages,
+      temperature: settings.temperature,
+      stream: false
+    };
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey}`;
+
+    if (settings.useProxy) {
+      const resp = await fetch('/api/ai/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: abortCtrl.signal,
+        body: JSON.stringify({
+          url: settings.modelUrl,
+          apiKey: settings.apiKey || '',
+          payload
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.error) {
+        throw new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error || data));
+      }
+      return data;
+    }
+
+    const resp = await fetch(settings.modelUrl, {
+      method: 'POST',
+      headers,
+      signal: abortCtrl.signal,
+      body: JSON.stringify(payload)
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.json();
+  }
+
+  async function sendMessage() {
+    if (busy) {
+      if (abortCtrl) abortCtrl.abort();
+      return;
+    }
+    const text = elInput.value.trim();
+    if (!text) return;
+
+    const chat = getActiveChat();
+    if (chat.messages.length === 0) {
+      chat.title = text.length > 32 ? text.slice(0, 32) + '…' : text;
+    }
+    chat.messages.push({ role: 'user', content: text });
+    chat.updatedAt = Date.now();
+    saveJson(CHATS_KEY, chatsByLevel);
+
+    elInput.value = '';
+    busy = true;
+    elSend.textContent = 'Stop';
+    abortCtrl = new AbortController();
+    render();
+
+    try {
+      const data = await callLocalModel(buildPromptMessages(chat));
+      const choice = data.choices && data.choices[0];
+      const reply = (choice && choice.message && choice.message.content)
+        || (data.message && data.message.content)
+        || JSON.stringify(data);
+
+      chat.messages.push({ role: 'assistant', content: reply });
+      chat.updatedAt = Date.now();
+
+      if (settings.autoRunActions) {
+        const actions = extractActions(reply);
+        for (const act of actions) {
+          const res = await executeNet3Action(act);
+          chat.messages.push({ role: 'tool', content: `[${act.op}] ${JSON.stringify(res)}` });
+        }
+      }
+      saveJson(CHATS_KEY, chatsByLevel);
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        chat.messages.push({ role: 'error', content: `Model request failed: ${err.message}` });
+        saveJson(CHATS_KEY, chatsByLevel);
+      }
+    } finally {
+      busy = false;
+      abortCtrl = null;
+      elSend.textContent = 'Send';
+      render();
+    }
+  }
+
+  elSend.addEventListener('click', sendMessage);
+  elInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  function syncLevelContext(nextId) {
+    const resolved = nextId || getLevelId() || 'default_level';
+    if (resolved !== activeLevelId) {
+      activeLevelId = resolved;
+      activeChatId = null;
+      ensureLevelChats(activeLevelId);
+      if (!elSettings.classList.contains('hidden')) loadSettingsIntoUI();
+      if (!elMenu.classList.contains('hidden')) renderChatList();
+      render();
+    }
+  }
+
+  // Initial render
+  ensureLevelChats(activeLevelId);
+  render();
+
+  return {
+    setLevelId: syncLevelContext,
+    open: () => { pill.classList.add('hidden'); win.classList.remove('hidden'); },
+    minimize: () => { win.classList.add('hidden'); pill.classList.remove('hidden'); }
+  };
+}

@@ -562,7 +562,77 @@ export function buildBeveledVoxelTopology(voxels, sub = 2, inset = 0.25) {
   return buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e4 });
 }
 
+
+// --- Custom Mesh Registry (Voxels, Polygons, Wavefront .OBJ) ---
+export const CUSTOM_MESHES = {};
+
+export function registerCustomMesh(spec) {
+  if (!spec || !spec.id) return;
+  CUSTOM_MESHES[spec.id] = spec;
+  MESH_PRESETS[spec.id] = {
+    id: spec.id,
+    label: spec.title || spec.id,
+    type: 'custom'
+  };
+}
+
+export function parseObjToPolygons(objText) {
+  const verts = [];
+  const rawPolygons = [];
+  const lines = String(objText || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split(/\s+/);
+    if (parts[0] === 'v' && parts.length >= 4) {
+      verts.push(new THREE.Vector3(parseFloat(parts[1]), parseFloat(parts[2]), parseFloat(parts[3])));
+    } else if (parts[0] === 'f' && parts.length >= 4) {
+      const poly = [];
+      for (let k = 1; k < parts.length; k++) {
+        const rawIdx = parseInt(parts[k].split('/')[0], 10);
+        if (!Number.isFinite(rawIdx)) continue;
+        const idx = rawIdx < 0 ? verts.length + rawIdx : rawIdx - 1;
+        if (verts[idx]) poly.push(verts[idx].clone());
+      }
+      if (poly.length >= 3) rawPolygons.push(poly);
+    }
+  }
+  return rawPolygons;
+}
+
+export function buildTopologyFromCustomMesh(spec) {
+  if (!spec) throw new Error('Missing mesh spec');
+  let topo;
+  if (spec.format === 'voxels') {
+    const voxels = spec.voxels;
+    if (!Array.isArray(voxels) || voxels.length === 0) throw new Error('voxels array is empty');
+    const sub = Math.max(1, Math.min(4, parseInt(spec.sub, 10) || 1));
+    if (spec.style === 'square') {
+      topo = buildVoxelTopology(voxels, sub);
+    } else {
+      topo = buildBeveledVoxelTopology(voxels, sub);
+    }
+  } else if (spec.format === 'obj') {
+    const rawPolygons = parseObjToPolygons(spec.obj || '');
+    if (rawPolygons.length === 0) throw new Error('OBJ contains no valid faces');
+    topo = buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e4 });
+  } else if (spec.format === 'polygons') {
+    const verts = (spec.vertices || []).map(v => new THREE.Vector3(v[0], v[1], v[2]));
+    const rawPolygons = (spec.faces || [])
+      .map(f => f.map(idx => verts[idx]).filter(Boolean))
+      .filter(p => p.length >= 3);
+    if (rawPolygons.length === 0) throw new Error('polygons mesh contains no valid faces');
+    topo = buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e4 });
+  } else {
+    throw new Error(`Unsupported mesh format: ${spec.format}`);
+  }
+  topo.presetId = spec.id || 'custom';
+  topo.presetLabel = spec.title || spec.id || 'Custom Mesh';
+  return topo;
+}
+
 export function buildTopologyByPreset(presetId = 'geo_180') {
+  if (CUSTOM_MESHES[presetId]) return buildTopologyFromCustomMesh(CUSTOM_MESHES[presetId]);
   const preset = MESH_PRESETS[presetId] || MESH_PRESETS.geo_180;
   let topo;
   if (preset.type === 'dodecahedron') {

@@ -2,7 +2,7 @@
 // and subscribes to /api/events for instant live-preview from a local AI.
 
 import { GFX } from './config.js';
-import { buildTopologyByPreset } from './topology.js';
+import { buildTopologyByPreset, registerCustomMesh } from './topology.js';
 import {
   mulberry32, parseSeed, getRotationalMasks, rotateMaskCCW, evaluateNetwork
 } from './solver.js';
@@ -232,8 +232,9 @@ export function loadResolvedLevel(engine, spec, telemetry = null) {
   // 3. Theme
   engine.applyTheme(spec.theme || null);
 
-  // 1. Board
+  // 1. Board (register custom mesh if attached)
   const board = spec.board || { meshId: 'geo_180', source: { type: 'seed' } };
+  if (board.customMesh) registerCustomMesh(board.customMesh);
   const meshId = board.meshId || 'geo_180';
   const src = board.source || { type: 'seed' };
 

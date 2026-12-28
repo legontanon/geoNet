@@ -2,6 +2,7 @@
 import { Net3Engine } from './engine.js';
 import { TelemetryTracker } from './telemetry.js';
 import { loadResolvedLevel, playEndAnimation, connectLivePreview } from './level_runner.js';
+import { mountAiChat } from './ai_chat.js';
 
 const elTitle = document.getElementById('level-title');
 const elPowered = document.getElementById('stat-powered');
@@ -95,11 +96,17 @@ document.getElementById('btn-vic-again').addEventListener('click', () => {
   engine.loadLevel({ meshId: engine.currentMeshId, targetTier: engine.currentTier, seed: null, abandonReason: 'play_again' });
 });
 
+const aiChat = mountAiChat({
+  startMinimized: true,
+  getLevelId: () => (engine.activeLevelSpec && engine.activeLevelSpec.id) || initLevelId || engine.currentMeshId
+});
+
 async function boot() {
   // Subscribe to local AI live-preview stream
   connectLivePreview((spec) => {
     customTitle = spec.title || '';
     loadResolvedLevel(engine, spec, telemetry);
+    aiChat.setLevelId(spec.id || engine.currentMeshId);
     showToast(`AI Live Preview: ${spec.title || spec.id}`);
   });
 

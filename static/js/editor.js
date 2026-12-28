@@ -1,6 +1,9 @@
 // Net3 Level Editor & Mesh Sandbox (telemetry disabled to keep gameplay logs clean).
 import { Net3Engine } from './engine.js';
 import { buildTopologyByPreset } from './topology.js';
+import { mountMeshEditor } from './mesh_editor.js';
+import { loadResolvedLevel, connectLivePreview } from './level_runner.js';
+import { mountAiChat } from './ai_chat.js';
 
 const elMesh = document.getElementById('ed-mesh');
 const elTier = document.getElementById('ed-tier');
@@ -605,3 +608,36 @@ document.getElementById('btn-ed-play').addEventListener('click', () => {
 window.addEventListener('load', () => {
   engine.loadLevel({ meshId: elMesh.value, targetTier: elTier.value, seed: null });
 });
+
+const aiChat = mountAiChat({
+  startMinimized: false,
+  getLevelId: () => (engine.activeLevelSpec && engine.activeLevelSpec.id) || elTitle.value.trim() || engine.currentMeshId
+});
+
+connectLivePreview((spec) => {
+  if (spec.title) elTitle.value = spec.title;
+  if (spec.board && spec.board.meshId) elMesh.value = spec.board.meshId;
+  loadResolvedLevel(engine, spec, null);
+  syncThemeDialogInputs();
+  aiChat.setLevelId(spec.id || engine.currentMeshId);
+  showToast(`AI Live Preview: ${spec.title || spec.id}`);
+});
+
+elMesh.addEventListener('change', () => aiChat.setLevelId(elMesh.value));
+
+const meshEditor = mountMeshEditor({
+  engine,
+  onToast: showToast,
+  onMeshApplied: (spec) => {
+    if (!Array.from(elMesh.options).some(o => o.value === spec.id)) {
+      const opt = document.createElement('option');
+      opt.value = spec.id;
+      opt.textContent = `Custom: ${spec.title || spec.id}`;
+      elMesh.appendChild(opt);
+    }
+    elMesh.value = spec.id;
+    elTitle.value = spec.title || spec.id;
+  }
+});
+const btnMeshEd = document.getElementById('btn-ed-mesh-editor');
+if (btnMeshEd) btnMeshEd.addEventListener('click', () => meshEditor.toggle());
