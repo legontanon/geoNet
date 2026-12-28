@@ -1087,6 +1087,51 @@ function moveRight(step)   { const s = getAxisStep(step); return translateAxis( 
 function moveForward(step) { const s = getAxisStep(step); return translateAxis(0, 0,  s, `Forward (+Z ${s.toFixed(2)})`); }
 function moveBack(step)    { const s = getAxisStep(step); return translateAxis(0, 0, -s, `Back (-Z ${s.toFixed(2)})`); }
 
+/**
+ * FlipX / FlipY / FlipZ:
+ * Mirrors the selected nodes (or the entire mesh if no nodes are selected) across the
+ * X=0, Y=0, or Z=0 plane, reversing winding on fully flipped polygons so outward normals
+ * remain consistent.
+ */
+function flipAxis(axis) {
+  if (doc.vertices.length === 0) return { ok: false, axis, flipped: 0 };
+  const flipAll = selectedNodes.size === 0 || selectedNodes.size === doc.vertices.length;
+  const indices = flipAll
+    ? Array.from({ length: doc.vertices.length }, (_, i) => i)
+    : Array.from(selectedNodes).filter(i => i >= 0 && i < doc.vertices.length);
+
+  pushUndoSnapshot();
+  for (const vi of indices) {
+    doc.vertices[vi][axis] = -doc.vertices[vi][axis];
+  }
+
+  let reversedFaces = 0;
+  if (flipAll) {
+    for (let f = 0; f < doc.faces.length; f++) {
+      doc.faces[f].reverse();
+      reversedFaces++;
+    }
+  } else {
+    for (let f = 0; f < doc.faces.length; f++) {
+      const fv = doc.faces[f];
+      if (fv.length >= 3 && fv.every(vi => selectedNodes.has(vi))) {
+        fv.reverse();
+        reversedFaces++;
+      }
+    }
+  }
+
+  updateAllTransformsAndColors();
+  markDirty();
+  const scope = flipAll ? 'mesh' : `${indices.length} selected node${indices.length === 1 ? '' : 's'}`;
+  showToast(`Flipped ${scope} across ${axis.toUpperCase()}=0`);
+  return { ok: true, axis, flipped: indices.length, reversedFaces };
+}
+
+function flipX() { return flipAxis('x'); }
+function flipY() { return flipAxis('y'); }
+function flipZ() { return flipAxis('z'); }
+
 const COPLANAR_PLANE_TOL = 1e-3;
 const COPLANAR_NORMAL_DOT = 0.9992;
 
@@ -1950,6 +1995,9 @@ document.getElementById('btn-move-left').addEventListener('click', () => moveLef
 document.getElementById('btn-move-right').addEventListener('click', () => moveRight());
 document.getElementById('btn-move-fwd').addEventListener('click', () => moveForward());
 document.getElementById('btn-move-back').addEventListener('click', () => moveBack());
+document.getElementById('btn-flip-x').addEventListener('click', () => flipX());
+document.getElementById('btn-flip-y').addEventListener('click', () => flipY());
+document.getElementById('btn-flip-z').addEventListener('click', () => flipZ());
 document.getElementById('btn-split-link').addEventListener('click', () => splitLink());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
@@ -2024,6 +2072,9 @@ function buildAiStudioContext() {
       '{"op":"move_right","step":0.1}',
       '{"op":"move_forward","step":0.1}',
       '{"op":"move_back","step":0.1}',
+      '{"op":"flip_x"}',
+      '{"op":"flip_y"}',
+      '{"op":"flip_z"}',
       '{"op":"split_link","nodes":[0,1]}',
       '{"op":"delete_nodes","nodes":[0]}',
       '{"op":"coplanarity_check"}',
@@ -2059,6 +2110,9 @@ async function handleStudioAiAction(action) {
   if (op === 'move_right') return moveRight(action.step);
   if (op === 'move_forward') return moveForward(action.step);
   if (op === 'move_back') return moveBack(action.step);
+  if (op === 'flip_x') return flipX();
+  if (op === 'flip_y') return flipY();
+  if (op === 'flip_z') return flipZ();
 
   if (op === 'split_link') {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
@@ -2234,6 +2288,9 @@ async function boot() {
     moveRight,
     moveForward,
     moveBack,
+    flipX,
+    flipY,
+    flipZ,
     splitLink,
     deleteNodes,
     deleteCoPlanarLinks,

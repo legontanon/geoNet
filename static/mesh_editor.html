@@ -225,6 +225,11 @@
             <button id="btn-recenter-y" class="ms-btn text-emerald-300 px-1" title="Recenter mesh along Y=0 (using selected nodes if any, else entire mesh)">Center Y</button>
             <button id="btn-recenter-z" class="ms-btn text-sky-300 px-1" title="Recenter mesh along Z=0 (using selected nodes if any, else entire mesh)">Center Z</button>
           </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-flip-x" class="ms-btn text-rose-300 px-1" title="Mirror across YZ plane (negate X) — flips selected nodes, or entire mesh if none selected">⇄ Flip X</button>
+            <button id="btn-flip-y" class="ms-btn text-emerald-300 px-1" title="Mirror across XZ plane (negate Y) — flips selected nodes, or entire mesh if none selected">⇅ Flip Y</button>
+            <button id="btn-flip-z" class="ms-btn text-sky-300 px-1" title="Mirror across XY plane (negate Z) — flips selected nodes, or entire mesh if none selected">⇵ Flip Z</button>
+          </div>
           <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1 border-t border-slate-800/80">
             <span>Move Step</span>
             <input id="axis-step" class="ms-input w-24" type="number" step="0.02" value="0.10" title="Translation step for Up/Down/Left/Right/Forward/Back" />
