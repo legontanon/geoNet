@@ -1048,6 +1048,45 @@ function recenterInX() { return recenterInAxis('x'); }
 function recenterInY() { return recenterInAxis('y'); }
 function recenterInZ() { return recenterInAxis('z'); }
 
+/**
+ * Axis translation helpers (moveUp / moveDown / moveLeft / moveRight / moveForward / moveBack):
+ * Translates the selected nodes (or the entire mesh if no nodes are selected) by `step`
+ * along the RGB world axes (+Y/-Y, -X/+X, +Z/-Z).
+ */
+function getAxisStep(overrideStep) {
+  if (typeof overrideStep === 'number' && Number.isFinite(overrideStep)) return Math.abs(overrideStep);
+  const el = document.getElementById('axis-step');
+  const v = el ? parseFloat(el.value) : 0.10;
+  return Number.isFinite(v) && v !== 0 ? Math.abs(v) : 0.10;
+}
+
+function translateAxis(dx, dy, dz, label) {
+  if (doc.vertices.length === 0) return { ok: false, moved: 0 };
+  const useSelection = selectedNodes.size > 0;
+  const indices = useSelection
+    ? Array.from(selectedNodes).filter(i => i >= 0 && i < doc.vertices.length)
+    : Array.from({ length: doc.vertices.length }, (_, i) => i);
+
+  pushUndoSnapshot();
+  for (const vi of indices) {
+    doc.vertices[vi].x += dx;
+    doc.vertices[vi].y += dy;
+    doc.vertices[vi].z += dz;
+  }
+  updateAllTransformsAndColors();
+  markDirty();
+  const scope = useSelection ? `${indices.length} selected node${indices.length === 1 ? '' : 's'}` : 'mesh';
+  showToast(`Moved ${scope} ${label}`);
+  return { ok: true, moved: indices.length, delta: [+dx.toFixed(5), +dy.toFixed(5), +dz.toFixed(5)] };
+}
+
+function moveUp(step)      { const s = getAxisStep(step); return translateAxis(0,  s, 0, `Up (+Y ${s.toFixed(2)})`); }
+function moveDown(step)    { const s = getAxisStep(step); return translateAxis(0, -s, 0, `Down (-Y ${s.toFixed(2)})`); }
+function moveLeft(step)    { const s = getAxisStep(step); return translateAxis(-s, 0, 0, `Left (-X ${s.toFixed(2)})`); }
+function moveRight(step)   { const s = getAxisStep(step); return translateAxis( s, 0, 0, `Right (+X ${s.toFixed(2)})`); }
+function moveForward(step) { const s = getAxisStep(step); return translateAxis(0, 0,  s, `Forward (+Z ${s.toFixed(2)})`); }
+function moveBack(step)    { const s = getAxisStep(step); return translateAxis(0, 0, -s, `Back (-Z ${s.toFixed(2)})`); }
+
 const COPLANAR_PLANE_TOL = 1e-3;
 const COPLANAR_NORMAL_DOT = 0.9992;
 
@@ -1905,6 +1944,12 @@ elBtnAlignZY.addEventListener('click', () => alignZY());
 document.getElementById('btn-recenter-x').addEventListener('click', () => recenterInX());
 document.getElementById('btn-recenter-y').addEventListener('click', () => recenterInY());
 document.getElementById('btn-recenter-z').addEventListener('click', () => recenterInZ());
+document.getElementById('btn-move-up').addEventListener('click', () => moveUp());
+document.getElementById('btn-move-down').addEventListener('click', () => moveDown());
+document.getElementById('btn-move-left').addEventListener('click', () => moveLeft());
+document.getElementById('btn-move-right').addEventListener('click', () => moveRight());
+document.getElementById('btn-move-fwd').addEventListener('click', () => moveForward());
+document.getElementById('btn-move-back').addEventListener('click', () => moveBack());
 document.getElementById('btn-split-link').addEventListener('click', () => splitLink());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
@@ -1973,6 +2018,12 @@ function buildAiStudioContext() {
       '{"op":"recenter_x"}',
       '{"op":"recenter_y"}',
       '{"op":"recenter_z"}',
+      '{"op":"move_up","step":0.1}',
+      '{"op":"move_down","step":0.1}',
+      '{"op":"move_left","step":0.1}',
+      '{"op":"move_right","step":0.1}',
+      '{"op":"move_forward","step":0.1}',
+      '{"op":"move_back","step":0.1}',
       '{"op":"split_link","nodes":[0,1]}',
       '{"op":"delete_nodes","nodes":[0]}',
       '{"op":"coplanarity_check"}',
@@ -2002,6 +2053,12 @@ async function handleStudioAiAction(action) {
   if (op === 'recenter_x') return recenterInX();
   if (op === 'recenter_y') return recenterInY();
   if (op === 'recenter_z') return recenterInZ();
+  if (op === 'move_up') return moveUp(action.step);
+  if (op === 'move_down') return moveDown(action.step);
+  if (op === 'move_left') return moveLeft(action.step);
+  if (op === 'move_right') return moveRight(action.step);
+  if (op === 'move_forward') return moveForward(action.step);
+  if (op === 'move_back') return moveBack(action.step);
 
   if (op === 'split_link') {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
@@ -2171,6 +2228,12 @@ async function boot() {
     recenterInX,
     recenterInY,
     recenterInZ,
+    moveUp,
+    moveDown,
+    moveLeft,
+    moveRight,
+    moveForward,
+    moveBack,
     splitLink,
     deleteNodes,
     deleteCoPlanarLinks,

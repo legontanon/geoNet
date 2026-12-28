@@ -210,6 +210,11 @@
             <button id="btn-sculpt-out" class="ms-btn text-emerald-300">↑ Pull Out</button>
           </div>
           <button id="btn-sculpt-smooth" class="ms-btn" title="Laplacian smooth selected vertices toward neighbors">Smooth Selected</button>
+        </div>
+
+        <!-- Axis & Transform View -->
+        <div class="ms-card">
+          <div class="ms-label">4b. Axis &amp; Transform</div>
           <div class="grid grid-cols-3 gap-1">
             <button id="btn-align-xy" class="ms-btn text-violet-300 px-1" title="Rotate mesh so selected polygon lies parallel to the XY plane (normal → +Z). Active when all vertices of a polygon are selected." disabled>AlignXY</button>
             <button id="btn-align-xz" class="ms-btn text-violet-300 px-1" title="Rotate mesh so selected polygon lies parallel to the XZ plane (normal → +Y). Active when all vertices of a polygon are selected." disabled>AlignXZ</button>
@@ -219,6 +224,18 @@
             <button id="btn-recenter-x" class="ms-btn text-rose-300 px-1" title="Recenter mesh along X=0 (using selected nodes if any, else entire mesh)">Center X</button>
             <button id="btn-recenter-y" class="ms-btn text-emerald-300 px-1" title="Recenter mesh along Y=0 (using selected nodes if any, else entire mesh)">Center Y</button>
             <button id="btn-recenter-z" class="ms-btn text-sky-300 px-1" title="Recenter mesh along Z=0 (using selected nodes if any, else entire mesh)">Center Z</button>
+          </div>
+          <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1 border-t border-slate-800/80">
+            <span>Move Step</span>
+            <input id="axis-step" class="ms-input w-24" type="number" step="0.02" value="0.10" title="Translation step for Up/Down/Left/Right/Forward/Back" />
+          </label>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-move-up" class="ms-btn text-emerald-300 px-1" title="Move Up (+Y) — moves selected nodes, or entire mesh if none selected">↑ Up (+Y)</button>
+            <button id="btn-move-left" class="ms-btn text-rose-300 px-1" title="Move Left (-X) — moves selected nodes, or entire mesh if none selected">← L (-X)</button>
+            <button id="btn-move-fwd" class="ms-btn text-sky-300 px-1" title="Move Forward (+Z) — moves selected nodes, or entire mesh if none selected">▲ F (+Z)</button>
+            <button id="btn-move-down" class="ms-btn text-emerald-300 px-1" title="Move Down (-Y) — moves selected nodes, or entire mesh if none selected">↓ D (-Y)</button>
+            <button id="btn-move-right" class="ms-btn text-rose-300 px-1" title="Move Right (+X) — moves selected nodes, or entire mesh if none selected">→ R (+X)</button>
+            <button id="btn-move-back" class="ms-btn text-sky-300 px-1" title="Move Back (-Z) — moves selected nodes, or entire mesh if none selected">▼ B (-Z)</button>
           </div>
         </div>
 
