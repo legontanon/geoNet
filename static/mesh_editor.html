@@ -187,6 +187,7 @@
             <button id="btn-ns-use" class="ms-btn text-sky-300" title="Load chosen NamedSet as current selection" disabled>Use as Selection</button>
             <button id="btn-ns-delete" class="ms-btn text-rose-300" title="Delete chosen NamedSet" disabled>DeleteNamedSet</button>
           </div>
+          <button id="btn-ns-combine" class="ms-btn text-violet-300" title="Create a new NamedSet from AND (2+), OR (2+), or XOR (2) of existing NamedSets">∩∪⊕ Combine NamedSets</button>
           <div id="ns-status" class="mono text-[10px] text-slate-400 leading-relaxed">
             Save selections as NamedSets for reuse &amp; localized ops.
           </div>
@@ -373,6 +374,45 @@
       <div class="flex justify-end gap-2 pt-1">
         <button class="ms-btn" data-close="modal-named-set">Cancel</button>
         <button id="btn-ns-confirm" class="ms-btn primary">Save NamedSet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Combine NamedSets (AND / OR / XOR) -->
+  <div id="modal-named-set-op" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">Combine NamedSets</strong>
+        <button class="ms-btn" data-close="modal-named-set-op">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>New NamedSet Name</span>
+          <input id="ns-op-name" class="ms-input" placeholder="e.g. dish_rim" />
+        </label>
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>Operation</span>
+          <select id="ns-op-type" class="ms-input">
+            <option value="AND">AND (2+ sets · intersection)</option>
+            <option value="OR">OR (2+ sets · union)</option>
+            <option value="XOR">XOR (2 sets · symmetric diff)</option>
+          </select>
+        </label>
+      </div>
+      <div class="flex flex-col gap-1">
+        <span class="text-[11px] text-slate-400">Select Source NamedSets</span>
+        <div id="ns-op-list" class="ms-list"></div>
+      </div>
+      <div id="ns-op-preview" class="mono text-[11px] text-slate-300 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-1.5">
+        Pick at least 2 NamedSets.
+      </div>
+      <label class="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+        <input id="ns-op-select-res" type="checkbox" checked class="accent-sky-400" />
+        <span>Use resulting NamedSet as active selection</span>
+      </label>
+      <div class="flex justify-end gap-2 pt-1">
+        <button class="ms-btn" data-close="modal-named-set-op">Cancel</button>
+        <button id="btn-ns-op-confirm" class="ms-btn primary" disabled>Create NamedSet</button>
       </div>
     </div>
   </div>

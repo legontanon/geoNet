@@ -14,6 +14,10 @@ import { mountAiChat } from './ai_chat.js';
 
 const MESH_SCALE = 2.4;
 const BUILTIN_ALL_SET = 'all';
+const BUILTIN_NONE_SET = 'none';
+function isBuiltinNamedSet(name) {
+  return name === BUILTIN_ALL_SET || name === BUILTIN_NONE_SET;
+}
 
 const STUDIO_COLORS = {
   bg: 0x090c12,
@@ -190,6 +194,7 @@ function syncAllNamedSet() {
   const all = new Array(V);
   for (let i = 0; i < V; i++) all[i] = i;
   doc.namedSets[BUILTIN_ALL_SET] = all;
+  doc.namedSets[BUILTIN_NONE_SET] = [];
 }
 
 function recomputeEdgesAndStats() {
@@ -471,8 +476,8 @@ function addNamedSet(name, nodes = selectedNodes) {
     showToast('Enter a name for the NamedSet');
     return false;
   }
-  if (cleanName === BUILTIN_ALL_SET) {
-    showToast('"all" is a built-in auto-updated NamedSet');
+  if (isBuiltinNamedSet(cleanName)) {
+    showToast(`"${cleanName}" is a built-in auto-updated NamedSet`);
     return false;
   }
   const V = doc.vertices.length;
@@ -487,8 +492,8 @@ function addNamedSet(name, nodes = selectedNodes) {
 
 function deleteNamedSet(name) {
   const cleanName = String(name || '').trim();
-  if (cleanName === BUILTIN_ALL_SET) {
-    showToast('Cannot delete built-in "all" NamedSet');
+  if (isBuiltinNamedSet(cleanName)) {
+    showToast(`Cannot delete built-in "${cleanName}" NamedSet`);
     return false;
   }
   if (!cleanName || !Object.prototype.hasOwnProperty.call(doc.namedSets, cleanName)) {
@@ -527,22 +532,95 @@ function isSubsetOf(name, candidateNodes = selectedNodes) {
   return true;
 }
 
+/**
+ * Compute AND (2+), OR (2+), or XOR (exactly 2) across existing NamedSets.
+ */
+function computeNamedSetOp(operator, setNames) {
+  const op = String(operator || '').trim().toUpperCase();
+  if (op !== 'AND' && op !== 'OR' && op !== 'XOR') {
+    return { ok: false, error: `Unsupported operator "${operator}" (use AND, OR, or XOR)` };
+  }
+  const names = Array.isArray(setNames)
+    ? Array.from(new Set(setNames.map(s => String(s || '').trim()).filter(Boolean)))
+    : [];
+
+  if (op === 'XOR' && names.length !== 2) {
+    return { ok: false, error: 'XOR requires exactly 2 NamedSets' };
+  }
+  if ((op === 'AND' || op === 'OR') && names.length < 2) {
+    return { ok: false, error: `${op} requires at least 2 NamedSets` };
+  }
+
+  const sets = [];
+  for (const n of names) {
+    if (!Array.isArray(doc.namedSets[n])) {
+      return { ok: false, error: `NamedSet "${n}" not found` };
+    }
+    sets.push(new Set(doc.namedSets[n]));
+  }
+
+  let result = [];
+  if (op === 'OR') {
+    const union = new Set();
+    for (const s of sets) for (const vi of s) union.add(vi);
+    result = Array.from(union);
+  } else if (op === 'AND') {
+    const [first, ...rest] = sets;
+    for (const vi of first) {
+      if (rest.every(s => s.has(vi))) result.push(vi);
+    }
+  } else if (op === 'XOR') {
+    const [a, b] = sets;
+    for (const vi of a) if (!b.has(vi)) result.push(vi);
+    for (const vi of b) if (!a.has(vi)) result.push(vi);
+  }
+
+  const V = doc.vertices.length;
+  result = result.filter(i => Number.isInteger(i) && i >= 0 && i < V).sort((a, b) => a - b);
+  return { ok: true, op, sources: names, nodes: result };
+}
+
+function combineNamedSets(name, operator, setNames, { selectResult = false } = {}) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    showToast('Enter a name for the new NamedSet');
+    return { ok: false, error: 'missing_name' };
+  }
+  if (isBuiltinNamedSet(cleanName)) {
+    showToast(`"${cleanName}" is a built-in auto-updated NamedSet`);
+    return { ok: false, error: 'reserved_name' };
+  }
+
+  const res = computeNamedSetOp(operator, setNames);
+  if (!res.ok) {
+    showToast(res.error);
+    return res;
+  }
+
+  doc.namedSets[cleanName] = res.nodes;
+  renderNamedSetsUI(cleanName);
+  if (selectResult) {
+    selectedNodes.clear();
+    for (const vi of res.nodes) selectedNodes.add(vi);
+    updateAllTransformsAndColors();
+  }
+  markDirty();
+  showToast(`Created "${cleanName}" via ${res.op}(${res.sources.join(', ')}) → ${res.nodes.length} nodes`);
+  return { ok: true, name: cleanName, op: res.op, sources: res.sources, count: res.nodes.length, nodes: res.nodes };
+}
+
 function updateNamedSetStatus() {
   const activeName = elNsSelect.value;
-  const hasActive = Boolean(activeName && Array.isArray(doc.namedSets[activeName]));
-  elBtnNsUse.disabled = !hasActive;
-  elBtnNsDelete.disabled = !hasActive || activeName === BUILTIN_ALL_SET;
-
-  if (!hasActive) {
-    const totalSets = Object.keys(doc.namedSets).length;
-    elNsStatus.textContent = totalSets === 0
-      ? 'Save selections as NamedSets for reuse & localized ops.'
-      : `${totalSets} NamedSet${totalSets === 1 ? '' : 's'} available.`;
+  const exists = Boolean(activeName && Array.isArray(doc.namedSets[activeName]));
+  elBtnNsUse.disabled = !exists;
+  elBtnNsDelete.disabled = !exists || isBuiltinNamedSet(activeName);
+  if (!exists) {
+    elNsStatus.textContent = 'Save selections as NamedSets for reuse & localized ops.';
     return;
   }
   const setNodes = doc.namedSets[activeName];
   const sub = isSubsetOf(activeName, selectedNodes);
-  const autoTag = activeName === BUILTIN_ALL_SET ? ' (auto)' : '';
+  const autoTag = isBuiltinNamedSet(activeName) ? ' (auto)' : '';
   elNsStatus.textContent =
     `"${activeName}"${autoTag}: ${setNodes.length} node${setNodes.length === 1 ? '' : 's'} · ` +
     `isSubsetOf: ${sub ? 'true ✓' : 'false'}`;
@@ -552,14 +630,14 @@ function renderNamedSetsUI(selectName = null) {
   syncAllNamedSet();
   const prev = selectName !== null ? selectName : elNsSelect.value;
   const customNames = Object.keys(doc.namedSets)
-    .filter(n => n !== BUILTIN_ALL_SET)
+    .filter(n => !isBuiltinNamedSet(n))
     .sort();
-  const names = [BUILTIN_ALL_SET, ...customNames];
+  const names = [BUILTIN_ALL_SET, BUILTIN_NONE_SET, ...customNames];
   elNsSelect.innerHTML = '';
   for (const name of names) {
     const opt = document.createElement('option');
     opt.value = name;
-    const suffix = name === BUILTIN_ALL_SET ? ' · auto' : '';
+    const suffix = isBuiltinNamedSet(name) ? ' · auto' : '';
     opt.textContent = `${name} (${doc.namedSets[name].length} nodes${suffix})`;
     elNsSelect.appendChild(opt);
   }
@@ -629,7 +707,7 @@ function loadFromTopology(topo, { id, title, isSavedOnServer = false, namedSets 
   if (namedSets && typeof namedSets === 'object') {
     const V = doc.vertices.length;
     for (const [k, arr] of Object.entries(namedSets)) {
-      if (k === BUILTIN_ALL_SET) continue;
+      if (isBuiltinNamedSet(k)) continue;
       if (Array.isArray(arr)) {
         doc.namedSets[k] = Array.from(new Set(arr.filter(i => Number.isInteger(i) && i >= 0 && i < V))).sort((a, b) => a - b);
       }
@@ -2012,11 +2090,85 @@ elBtnNsDelete.addEventListener('click', () => {
   if (elNsSelect.value) deleteNamedSet(elNsSelect.value);
 });
 
-elPolyOpacity.addEventListener('input', () => {
-  polyOpacity = parseFloat(elPolyOpacity.value);
-  elPolyOpacityVal.textContent = polyOpacity.toFixed(2);
-  if (polyMesh) polyMesh.material.opacity = polyOpacity;
-  requestRender();
+// Combine NamedSets (AND / OR / XOR) modal controls
+const elNsOpName = document.getElementById('ns-op-name');
+const elNsOpType = document.getElementById('ns-op-type');
+const elNsOpList = document.getElementById('ns-op-list');
+const elNsOpPreview = document.getElementById('ns-op-preview');
+const elNsOpSelectRes = document.getElementById('ns-op-select-res');
+const elBtnNsOpConfirm = document.getElementById('btn-ns-op-confirm');
+const nsOpChosen = new Set();
+
+function updateCombineModalState() {
+  const op = elNsOpType.value;
+  const chosen = Array.from(nsOpChosen);
+  const name = elNsOpName.value.trim();
+  const calc = computeNamedSetOp(op, chosen);
+
+  if (!calc.ok) {
+    elNsOpPreview.textContent = calc.error;
+    elNsOpPreview.className = 'mono text-[11px] text-amber-300 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-1.5';
+    elBtnNsOpConfirm.disabled = true;
+    return;
+  }
+
+  elNsOpPreview.textContent = `${op}(${chosen.join(', ')}) → ${calc.nodes.length} node${calc.nodes.length === 1 ? '' : 's'}`;
+  elNsOpPreview.className = 'mono text-[11px] text-emerald-300 bg-slate-900/70 border border-emerald-500/30 rounded-lg px-2.5 py-1.5';
+  elBtnNsOpConfirm.disabled = !name || isBuiltinNamedSet(name);
+}
+
+function showCombineNamedSetsModal() {
+  syncAllNamedSet();
+  nsOpChosen.clear();
+  elNsOpName.value = '';
+  elNsOpList.innerHTML = '';
+
+  const customNames = Object.keys(doc.namedSets).filter(n => !isBuiltinNamedSet(n)).sort();
+  const names = [BUILTIN_ALL_SET, BUILTIN_NONE_SET, ...customNames];
+
+  if (names.length < 2) {
+    showToast('Create at least one custom NamedSet first (need 2+ sets to combine)');
+    return;
+  }
+
+  for (const name of names) {
+    const row = document.createElement('label');
+    row.className = 'ms-list-item';
+    row.innerHTML = `
+      <span class="flex items-center gap-2 min-w-0 flex-1">
+        <input type="checkbox" class="accent-violet-400" value="${name}" />
+        <span class="mono text-xs font-semibold text-slate-100 truncate">${name}</span>
+      </span>
+      <span class="mono text-[10px] text-slate-400">${doc.namedSets[name].length} nodes</span>
+    `;
+    const cb = row.querySelector('input');
+    cb.addEventListener('change', () => {
+      if (cb.checked) nsOpChosen.add(name);
+      else nsOpChosen.delete(name);
+      updateCombineModalState();
+    });
+    elNsOpList.appendChild(row);
+  }
+
+  openModal('modal-named-set-op');
+  updateCombineModalState();
+  elNsOpName.focus();
+}
+
+document.getElementById('btn-ns-combine').addEventListener('click', showCombineNamedSetsModal);
+elNsOpType.addEventListener('change', updateCombineModalState);
+elNsOpName.addEventListener('input', updateCombineModalState);
+elBtnNsOpConfirm.addEventListener('click', () => {
+  const res = combineNamedSets(elNsOpName.value, elNsOpType.value, Array.from(nsOpChosen), {
+    selectResult: elNsOpSelectRes.checked
+  });
+  if (res.ok) closeModal('modal-named-set-op');
+});
+elNsOpName.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !elBtnNsOpConfirm.disabled) {
+    e.preventDefault();
+    elBtnNsOpConfirm.click();
+  }
 });
 
 elNodeScale.addEventListener('input', () => {
@@ -2149,6 +2301,7 @@ function buildAiStudioContext() {
     meshStudioActions: [
       '{"op":"select_nodes","mode":"set|add|remove|clear|grow","nodes":[0,1,2]}',
       '{"op":"add_named_set","name":"my_set","nodes":[0,1,2]}',
+      '{"op":"combine_named_sets","name":"out_set","operator":"AND|OR|XOR","sets":["setA","setB"],"selectResult":true}',
       '{"op":"delete_named_set","name":"my_set"}',
       '{"op":"use_named_set","name":"my_set"}',
       '{"op":"align_xy"}',
@@ -2222,6 +2375,18 @@ async function handleStudioAiAction(action) {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
     const tol = typeof action.tol === 'number' ? action.tol : COPLANAR_PLANE_TOL;
     return addBaricenterVertex(nodes, tol);
+  }
+
+  if (op === 'add_named_set') {
+    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
+    const ok = addNamedSet(action.name, nodes);
+    return { ok, name: action.name, count: ok ? (doc.namedSets[action.name] || []).length : 0 };
+  }
+
+  if (op === 'combine_named_sets') {
+    return combineNamedSets(action.name, action.operator || action.opType, action.sets, {
+      selectResult: Boolean(action.selectResult)
+    });
   }
 
   if (op === 'delete_named_set') {
@@ -2365,6 +2530,7 @@ async function boot() {
   // Expose NamedSet & selection helpers for console / future localized ops
   window.meshStudio = {
     addNamedSet,
+    combineNamedSets,
     deleteNamedSet,
     useNamedSetAsSelection,
     isSubsetOf,
