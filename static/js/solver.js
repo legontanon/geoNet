@@ -1,4 +1,37 @@
-// Biased spanning tree generator, DSU uniqueness solver, difficulty scorer, and network evaluator.
+// Deterministic Mulberry32 PRNG, biased spanning tree generator, DSU uniqueness solver, and evaluator.
+
+export function mulberry32(seedInt) {
+  let a = seedInt >>> 0;
+  return function rng() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function parseSeed(seedInput) {
+  if (typeof seedInput === 'number' && Number.isFinite(seedInput)) {
+    return seedInput >>> 0;
+  }
+  if (typeof seedInput === 'string' && seedInput.trim().length > 0) {
+    const s = seedInput.trim();
+    if (/^0x[0-9a-fA-F]+$/.test(s)) return parseInt(s, 16) >>> 0;
+    if (/^\d+$/.test(s)) return parseInt(s, 10) >>> 0;
+    // FNV-1a 32-bit string hash
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  return (Math.random() * 0x100000000) >>> 0;
+}
+
+export function formatSeed(seedInt) {
+  return '0x' + (seedInt >>> 0).toString(16).padStart(8, '0');
+}
 
 export function rotateMaskCCW(mask) {
   return ((mask << 1) | (mask >> 2)) & 7;
@@ -8,28 +41,28 @@ export function rotateMaskCW(mask) {
   return ((mask >> 1) | (mask << 2)) & 7;
 }
 
-export function generateBiasedTree(topo, dfsBias = 0.8, deg2Penalty = 0.7) {
+export function generateBiasedTree(topo, dfsBias = 0.8, deg2Penalty = 0.7, rng = Math.random) {
   const { N, M, faceEdges, edgeFaces } = topo;
   const visited = new Uint8Array(N);
   const deg = new Uint8Array(N);
   const treeEdges = new Uint8Array(M);
   const frontier = [];
 
-  const root = Math.floor(Math.random() * N);
+  const root = Math.floor(rng() * N);
   visited[root] = 1;
   frontier.push(root);
 
   while (frontier.length > 0) {
-    const idx = Math.random() < dfsBias
+    const idx = rng() < dfsBias
       ? frontier.length - 1
-      : Math.floor(Math.random() * frontier.length);
+      : Math.floor(rng() * frontier.length);
     const u = frontier[idx];
 
     const candEdges = [];
     for (let k = 0; k < 3; k++) {
       const e = faceEdges[u][k];
       const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
-      if (!visited[v]) candEdges.push({ e, v });
+      if (v !== -1 && !visited[v]) candEdges.push({ e, v });
     }
 
     if (candEdges.length === 0) {
@@ -37,11 +70,11 @@ export function generateBiasedTree(topo, dfsBias = 0.8, deg2Penalty = 0.7) {
       continue;
     }
 
-    if (deg[u] === 2 && frontier.length > 1 && Math.random() < deg2Penalty) {
+    if (deg[u] === 2 && frontier.length > 1 && rng() < deg2Penalty) {
       continue;
     }
 
-    const pick = candEdges[Math.floor(Math.random() * candEdges.length)];
+    const pick = candEdges[Math.floor(rng() * candEdges.length)];
     visited[pick.v] = 1;
     deg[u]++;
     deg[pick.v]++;
@@ -99,6 +132,18 @@ function setSolverEdge(topo, s, e, val) {
     return false;
   }
   const [u, v] = topo.edgeFaces[e];
+  // Open boundary edge (only 1 incident face): cannot be ON
+  if (v === -1) {
+    if (val === 1) {
+      s.contradiction = true;
+      return false;
+    }
+    s.offCount[u]++;
+    s.edgeState[e] = 0;
+    s.unknownCount--;
+    return true;
+  }
+
   if (val === 1) {
     const ru = dsuFind(s.parent, u);
     const rv = dsuFind(s.parent, v);
@@ -166,6 +211,10 @@ function propagateSolver(topo, deg, s) {
     for (let e = 0; e < M; e++) {
       if (s.edgeState[e] !== -1) continue;
       const [u, v] = edgeFaces[e];
+      if (v === -1) {
+        if (setSolverEdge(topo, s, e, 0)) changed = true;
+        continue;
+      }
       const ru = dsuFind(s.parent, u);
       const rv = dsuFind(s.parent, v);
       if (ru === rv) {
@@ -207,6 +256,10 @@ export function runSolver(topo, deg, useLookahead = true) {
   const { N, M, faceEdges, edgeFaces } = topo;
   const s = createSolverState(topo);
 
+  // Pre-force open boundary edges OFF
+  for (let e = 0; e < M; e++) {
+    if (edgeFaces[e][1] === -1) setSolverEdge(topo, s, e, 0);
+  }
   for (let f = 0; f < N; f++) {
     if (deg[f] === 3) {
       for (let k = 0; k < 3; k++) setSolverEdge(topo, s, faceEdges[f][k], 1);
@@ -215,7 +268,7 @@ export function runSolver(topo, deg, useLookahead = true) {
   for (let e = 0; e < M; e++) {
     if (s.edgeState[e] !== -1) continue;
     const [u, v] = edgeFaces[e];
-    if (deg[u] === 1 && deg[v] === 1) setSolverEdge(topo, s, e, 0);
+    if (v !== -1 && deg[u] === 1 && deg[v] === 1) setSolverEdge(topo, s, e, 0);
   }
 
   let propPasses = propagateSolver(topo, deg, s);
@@ -299,7 +352,7 @@ function findTreePathEdges(topo, treeEdges, startFace, endFace) {
       const e = faceEdges[u][k];
       if (!treeEdges[e]) continue;
       const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
-      if (prevFace[v] === -1) {
+      if (v !== -1 && prevFace[v] === -1) {
         prevFace[v] = u;
         prevEdge[v] = e;
         queue.push(v);
@@ -319,6 +372,7 @@ function findTreePathEdges(topo, treeEdges, startFace, endFace) {
 export function generateUniquePuzzle(topo, opts = {}) {
   const t0 = performance.now();
   const {
+    seed: seedInput = null,
     dfsBias = 0.8,
     deg2Penalty = 0.7,
     maxIter = 150,
@@ -326,27 +380,32 @@ export function generateUniquePuzzle(topo, opts = {}) {
     scrambleAwayProb = 0.85
   } = opts;
   const { N, M, faceEdges, edgeFaces } = topo;
-  const seed = '0x' + Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
 
-  let { treeEdges, deg } = generateBiasedTree(topo, dfsBias, deg2Penalty);
+  const seedInt = parseSeed(seedInput);
+  const seed = formatSeed(seedInt);
+  const rng = mulberry32(seedInt);
+
+  let { treeEdges, deg } = generateBiasedTree(topo, dfsBias, deg2Penalty, rng);
   let solverRes = runSolver(topo, deg, true);
   let mutations = 0;
 
   for (let iter = 0; iter < maxIter && !solverRes.isUnique; iter++) {
     const unkNonTree = [];
     for (let e = 0; e < M; e++) {
-      if (solverRes.edgeState[e] === -1 && !treeEdges[e]) unkNonTree.push(e);
+      if (solverRes.edgeState[e] === -1 && !treeEdges[e] && edgeFaces[e][1] !== -1) {
+        unkNonTree.push(e);
+      }
     }
     if (unkNonTree.length === 0) break;
 
-    const eAdd = unkNonTree[Math.floor(Math.random() * unkNonTree.length)];
+    const eAdd = unkNonTree[Math.floor(rng() * unkNonTree.length)];
     const [uAdd, vAdd] = edgeFaces[eAdd];
     const cycleEdges = findTreePathEdges(topo, treeEdges, uAdd, vAdd);
     if (cycleEdges.length === 0) continue;
 
     const unkCycle = cycleEdges.filter(e => solverRes.edgeState[e] === -1);
     const pool = unkCycle.length > 0 ? unkCycle : cycleEdges;
-    const eRem = pool[Math.floor(Math.random() * pool.length)];
+    const eRem = pool[Math.floor(rng() * pool.length)];
     const [uRem, vRem] = edgeFaces[eRem];
 
     treeEdges[eAdd] = 1;
@@ -355,7 +414,7 @@ export function generateUniquePuzzle(topo, opts = {}) {
     deg[uRem]--; deg[vRem]--;
 
     const nextRes = runSolver(topo, deg, true);
-    if (nextRes.unknownRemaining <= solverRes.unknownRemaining || Math.random() < mutateWorseProb) {
+    if (nextRes.unknownRemaining <= solverRes.unknownRemaining || rng() < mutateWorseProb) {
       solverRes = nextRes;
       mutations++;
     } else {
@@ -390,7 +449,7 @@ export function generateUniquePuzzle(topo, opts = {}) {
         const e = faceEdges[u][k];
         if (!treeEdges[e]) continue;
         const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
-        if (peelDeg[v] > 1) {
+        if (v !== -1 && peelDeg[v] > 1) {
           peelDeg[v]--;
           if (peelDeg[v] === 1) nextLeaves.push(v);
         }
@@ -404,8 +463,8 @@ export function generateUniquePuzzle(topo, opts = {}) {
   for (let f = 0; f < N; f++) {
     const sm = solvedMasks[f];
     if (sm === 7 || sm === 0) currentMasks[f] = sm;
-    else if (Math.random() < scrambleAwayProb) {
-      currentMasks[f] = Math.random() < 0.5 ? rotateMaskCCW(sm) : rotateMaskCW(sm);
+    else if (rng() < scrambleAwayProb) {
+      currentMasks[f] = rng() < 0.5 ? rotateMaskCCW(sm) : rotateMaskCW(sm);
     } else {
       currentMasks[f] = sm;
     }
@@ -427,7 +486,10 @@ export function generateUniquePuzzle(topo, opts = {}) {
   };
 }
 
-export function generatePuzzleForTier(topo, targetTier = 'Any') {
+export function generatePuzzleForTier(topo, targetTier = 'Any', fixedSeed = null) {
+  if (fixedSeed !== null && fixedSeed !== undefined && String(fixedSeed).trim() !== '') {
+    return { puzzle: generateUniquePuzzle(topo, { seed: fixedSeed }), matched: true, attempts: 1 };
+  }
   if (targetTier === 'Any') {
     return { puzzle: generateUniquePuzzle(topo), matched: true, attempts: 1 };
   }
@@ -468,6 +530,7 @@ export function evaluateNetwork(topo, masks, rootFace) {
   const activeEdge = new Uint8Array(M);
   for (let e = 0; e < M; e++) {
     const [fA, fB] = edgeFaces[e];
+    if (fB === -1) continue;
     const [idxA, idxB] = edgeLocalIdx[e];
     if (((masks[fA] >> idxA) & 1) && ((masks[fB] >> idxB) & 1)) {
       activeEdge[e] = 1;
@@ -486,7 +549,7 @@ export function evaluateNetwork(topo, masks, rootFace) {
       const e = faceEdges[u][k];
       if (!activeEdge[e]) continue;
       const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
-      if (!powered[v]) {
+      if (v !== -1 && !powered[v]) {
         powered[v] = 1;
         poweredCount++;
         queue.push(v);
@@ -514,6 +577,7 @@ export function evaluateNetwork(topo, masks, rootFace) {
         const e = faceEdges[u][k];
         if (!activeEdge[e] || e === pEdge) continue;
         const v = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
+        if (v === -1) continue;
         if (disc[v] === 0) {
           disc[v] = low[v] = ++timer;
           stack.push([v, e, 0]);

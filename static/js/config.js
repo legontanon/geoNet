@@ -30,6 +30,7 @@ export const GFX = {
     innerSphereOffset: 0.015,
     innerSphereSegW: 40,
     innerSphereSegH: 28,
+    innerShellOffsetFactor: 0.075,
     tileInset: 0.03,
     pipeRadiusFactor: 0.09,
     pipeLiftFactor: 0.06,

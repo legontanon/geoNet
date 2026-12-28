@@ -25,7 +25,7 @@ export class TelemetryTracker {
     this.flushPendingQueue();
   }
 
-  startAttempt({ sizeN, targetTier, topo, game, gfx }) {
+  startAttempt({ meshId, targetTier, topo, game, gfx }) {
     const now = Date.now();
     const perf = performance.now();
     const degHist = { 0: 0, 1: 0, 2: 0, 3: 0 };
@@ -50,8 +50,7 @@ export class TelemetryTracker {
       started_at: new Date(now).toISOString(),
       started_epoch_ms: now,
       model: {
-        topology: 'geodesic_tri',
-        subdivision_n: sizeN,
+        topology: meshId || 'geo_180',
         target_tier: targetTier,
         faces: topo.N,
         edges: topo.M,

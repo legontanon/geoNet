@@ -49,11 +49,14 @@
 
   <div class="fixed top-4 right-4 z-10 flex flex-col items-end gap-2">
     <div class="hud-panel rounded-xl p-2 flex flex-wrap items-center justify-end gap-1.5">
-      <div class="flex items-center bg-slate-900/70 rounded-lg p-0.5 border border-slate-700/50 mr-1">
-        <button data-size="2" class="size-btn btn-hud border-0 text-xs px-2.5 py-1.5 rounded-md font-medium" title="Small: 80 triangles">80</button>
-        <button data-size="3" class="size-btn btn-hud border-0 active text-xs px-2.5 py-1.5 rounded-md font-medium" title="Medium: 180 triangles">180</button>
-        <button data-size="4" class="size-btn btn-hud border-0 text-xs px-2.5 py-1.5 rounded-md font-medium" title="Large: 320 triangles">320</button>
-      </div>
+      <select id="mesh-select" class="btn-hud text-xs font-medium px-2.5 py-1.5 rounded-lg outline-none cursor-pointer" title="Select 3D puzzle mesh">
+        <option value="ico_20">Icosahedron (20)</option>
+        <option value="cube_48">Cube (48)</option>
+        <option value="geo_80">Geodesic (80)</option>
+        <option value="torus_144">Torus (144)</option>
+        <option value="geo_180" selected>Geodesic (180)</option>
+        <option value="geo_320">Geodesic (320)</option>
+      </select>
       <select id="tier-select" class="btn-hud text-xs font-medium px-2.5 py-1.5 rounded-lg outline-none cursor-pointer" title="Target difficulty tier">
         <option value="Any">Tier: Any</option>
         <option value="Easy">Tier: Easy</option>

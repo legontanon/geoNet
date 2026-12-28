@@ -1,5 +1,5 @@
 import { GFX, createColorPalette } from './config.js';
-import { buildGeodesicTopology } from './topology.js';
+import { buildTopologyByPreset, MESH_PRESETS } from './topology.js';
 import { generatePuzzleForTier, rotateMaskCCW, rotateMaskCW, evaluateNetwork } from './solver.js';
 import { TelemetryTracker } from './telemetry.js';
 
@@ -7,7 +7,7 @@ const COLORS = createColorPalette();
 const telemetry = new TelemetryTracker('/api/telemetry');
 
 let scene, camera, renderer, sphereGroup, raycaster, pointerNDC;
-let currentSizeN = 3;
+let currentMeshId = 'geo_180';
 let currentTier = 'Any';
 let topo = null;
 let game = null;
@@ -15,7 +15,7 @@ let tileData = [];
 let hoveredFace = -1;
 let hoveredHexBtn = -1;
 
-let coreSphereMesh = null;
+let innerShellMesh = null;
 let mergedTilesMesh = null;
 let pipeInstMesh = null;
 let hubInstMesh = null;
@@ -59,6 +59,7 @@ const elTime = document.getElementById('stat-time');
 const elCalls = document.getElementById('stat-calls');
 const elDiffBadge = document.getElementById('difficulty-badge');
 const elSolverBadge = document.getElementById('solver-badge');
+const elMeshSelect = document.getElementById('mesh-select');
 const elTierSelect = document.getElementById('tier-select');
 const elGenStatus = document.getElementById('gen-status');
 const elGenStatusText = document.getElementById('gen-status-text');
@@ -135,7 +136,7 @@ function initThree() {
 
 function disposeSphereGroup() {
   const meshes = [
-    coreSphereMesh, mergedTilesMesh, pipeInstMesh, hubInstMesh,
+    innerShellMesh, mergedTilesMesh, pipeInstMesh, hubInstMesh,
     puckCollarInstMesh, puckCoreInstMesh, lockDotInstMesh,
     hexBtnInstMesh, serverCrystalMesh
   ];
@@ -148,21 +149,20 @@ function disposeSphereGroup() {
       else mesh.material.dispose();
     }
   }
-  coreSphereMesh = mergedTilesMesh = pipeInstMesh = hubInstMesh = null;
+  innerShellMesh = mergedTilesMesh = pipeInstMesh = hubInstMesh = null;
   puckCollarInstMesh = puckCoreInstMesh = lockDotInstMesh = hexBtnInstMesh = serverCrystalMesh = null;
   tileData = [];
   hoveredFace = -1;
   hoveredHexBtn = -1;
 }
 
-function buildSphereVisuals() {
+function buildMeshVisuals() {
   disposeSphereGroup();
 
-  const { N, vertices, faces } = topo;
+  const { N, vertices, vertexNormals, faces } = topo;
   const G = GFX.geometry;
   const M = GFX.materials;
 
-  let minCentroidR = Infinity;
   let totalEdgeLen = 0;
   const hubFaces = [];
   const puckFaces = [];
@@ -174,7 +174,6 @@ function buildSphereVisuals() {
     const v2 = vertices[i2].clone().multiplyScalar(GFX.sphereRadius);
 
     const centroid = new THREE.Vector3().add(v0).add(v1).add(v2).divideScalar(3);
-    if (centroid.length() < minCentroidR) minCentroidR = centroid.length();
     totalEdgeLen += v0.distanceTo(v1) + v1.distanceTo(v2) + v2.distanceTo(v0);
 
     const normal = new THREE.Vector3()
@@ -218,12 +217,29 @@ function buildSphereVisuals() {
   const pipeRadius = avgEdgeLen * G.pipeRadiusFactor;
   const pipeLift = avgEdgeLen * G.pipeLiftFactor;
 
-  coreSphereMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(minCentroidR - G.innerSphereOffset, G.innerSphereSegW, G.innerSphereSegH),
+  // 1) Universal Normal-Offset Inner Shell (works for Spheres, Cubes, Toruses, & arbitrary meshes)
+  const shellOffset = Math.min(avgEdgeLen * G.innerShellOffsetFactor, GFX.sphereRadius * 0.05);
+  const shellPositions = new Float32Array(N * 9);
+  const tmpS = new THREE.Vector3();
+  for (let f = 0; f < N; f++) {
+    const [i0, i1, i2] = faces[f];
+    const b = f * 9;
+    tmpS.copy(vertices[i0]).multiplyScalar(GFX.sphereRadius).addScaledVector(vertexNormals[i0], -shellOffset);
+    shellPositions[b] = tmpS.x; shellPositions[b + 1] = tmpS.y; shellPositions[b + 2] = tmpS.z;
+    tmpS.copy(vertices[i1]).multiplyScalar(GFX.sphereRadius).addScaledVector(vertexNormals[i1], -shellOffset);
+    shellPositions[b + 3] = tmpS.x; shellPositions[b + 4] = tmpS.y; shellPositions[b + 5] = tmpS.z;
+    tmpS.copy(vertices[i2]).multiplyScalar(GFX.sphereRadius).addScaledVector(vertexNormals[i2], -shellOffset);
+    shellPositions[b + 6] = tmpS.x; shellPositions[b + 7] = tmpS.y; shellPositions[b + 8] = tmpS.z;
+  }
+  const shellGeo = new THREE.BufferGeometry();
+  shellGeo.setAttribute('position', new THREE.BufferAttribute(shellPositions, 3));
+  innerShellMesh = new THREE.Mesh(
+    shellGeo,
     new THREE.MeshBasicMaterial({ color: GFX.colors.innerCore })
   );
-  sphereGroup.add(coreSphereMesh);
+  sphereGroup.add(innerShellMesh);
 
+  // 2) Merged Outer Tile Bases
   const positions = new Float32Array(N * 9);
   const colors = new Float32Array(N * 9);
   const tmpV = new THREE.Vector3();
@@ -251,6 +267,7 @@ function buildSphereVisuals() {
   );
   sphereGroup.add(mergedTilesMesh);
 
+  // 3) Pipes InstancedMesh
   const unitCylGeo = new THREE.CylinderGeometry(1, 1, 1, G.pipeRadialSegments, 1, false);
   unitCylGeo.rotateZ(-Math.PI / 2);
   unitCylGeo.translate(0.5, 0, 0);
@@ -262,6 +279,7 @@ function buildSphereVisuals() {
   pipeInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   sphereGroup.add(pipeInstMesh);
 
+  // 4) Hubs InstancedMesh
   hubInstMesh = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, G.hubSegW, G.hubSegH),
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: M.pipeRoughness, metalness: M.pipeMetalness }),
@@ -278,6 +296,7 @@ function buildSphereVisuals() {
   hubInstMesh.instanceMatrix.needsUpdate = true;
   sphereGroup.add(hubInstMesh);
 
+  // 5 & 6) Terminal Pucks InstancedMeshes
   const collarGeo = new THREE.CylinderGeometry(1, 1, G.puckCollarHeight, G.puckSegments);
   collarGeo.rotateX(Math.PI / 2);
   puckCollarInstMesh = new THREE.InstancedMesh(
@@ -314,6 +333,7 @@ function buildSphereVisuals() {
   sphereGroup.add(puckCollarInstMesh);
   sphereGroup.add(puckCoreInstMesh);
 
+  // 7) Lock Dots InstancedMesh
   const lockGeo = new THREE.CylinderGeometry(1, 1, G.lockDotHeight, G.lockDotSegments);
   lockGeo.rotateX(Math.PI / 2);
   lockDotInstMesh = new THREE.InstancedMesh(lockGeo, new THREE.MeshBasicMaterial({ color: COLORS.lockDot }), N);
@@ -321,6 +341,7 @@ function buildSphereVisuals() {
   lockDotInstMesh.instanceMatrix.needsUpdate = true;
   sphereGroup.add(lockDotInstMesh);
 
+  // 8) Unlocked Hexagon Vertex Flip Buttons InstancedMesh
   if (topo.hexVertices.length > 0) {
     const hexBtnGeo = new THREE.CylinderGeometry(1, 1, G.hexBtnHeight, 6);
     hexBtnGeo.rotateX(Math.PI / 2);
@@ -333,6 +354,7 @@ function buildSphereVisuals() {
     sphereGroup.add(hexBtnInstMesh);
   }
 
+  // 9) Server Crystal
   const rootT = tileData[game.rootFace];
   serverCrystalMesh = new THREE.Mesh(
     new THREE.OctahedronGeometry(1, 0),
@@ -375,7 +397,9 @@ function updateHexButtonInstance(hexIdx) {
     return;
   }
   const G = GFX.geometry;
-  const normal = topo.vertices[topo.hexVertices[hexIdx]];
+  const vIdx = topo.hexVertices[hexIdx];
+  const vPos = topo.vertices[vIdx];
+  const normal = topo.vertexNormals[vIdx];
   const ref = Math.abs(normal.y) < 0.9 ? _dirY.set(0, 1, 0) : _dirY.set(1, 0, 0);
   _dirX.crossVectors(ref, normal).normalize();
   _dirY.crossVectors(normal, _dirX).normalize();
@@ -383,7 +407,7 @@ function updateHexButtonInstance(hexIdx) {
   _quat.setFromRotationMatrix(_basisMat);
 
   const radius = game.avgEdgeLen * G.hexBtnRadiusFactor * (hexIdx === hoveredHexBtn ? G.hexBtnHoverScale : 1.0);
-  _pos.copy(normal).multiplyScalar(GFX.sphereRadius + game.avgEdgeLen * G.hexBtnLiftFactor);
+  _pos.copy(vPos).multiplyScalar(GFX.sphereRadius).addScaledVector(normal, game.avgEdgeLen * G.hexBtnLiftFactor);
   _scale.setScalar(radius);
   _dummyMat.compose(_pos, _quat, _scale);
   hexBtnInstMesh.setMatrixAt(hexIdx, _dummyMat);
@@ -561,7 +585,7 @@ function checkVictory(res) {
   }
 }
 
-function updateDifficultyBadge(diff, solver) {
+function updateDifficultyBadge(diff, solver, seed) {
   const styles = {
     Easy:   'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
     Medium: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
@@ -571,17 +595,18 @@ function updateDifficultyBadge(diff, solver) {
   elDiffBadge.className = `ml-auto text-[11px] mono font-semibold px-2 py-0.5 rounded-full border cursor-help ${styles[diff.tier] || styles.Medium}`;
   elDiffBadge.textContent = `${diff.tier} · ${diff.score.toFixed(1)}`;
   elDiffBadge.title =
+    `Seed: ${seed}\n` +
     `Score: ${diff.score.toFixed(1)} (${diff.tier})\n` +
     `U: ${diff.components.U} / P: ${diff.components.P} / L: ${diff.components.L}\n` +
     `no_la_unk: ${solver.no_lookahead_unknowns}, prop_passes: ${solver.prop_passes}, ` +
     `la_checks: ${solver.lookahead_checks}, spec_passes: ${solver.spec_prop_passes}`;
 }
 
-function startNewGame(sizeN = currentSizeN, targetTier = currentTier, abandonReason = 'new_game') {
+function startNewGame(meshId = currentMeshId, targetTier = currentTier, abandonReason = 'new_game', fixedSeed = null) {
   if (game && !victoryShown) {
     telemetry.finish('abandoned', abandonReason, game, false);
   }
-  currentSizeN = sizeN;
+  currentMeshId = MESH_PRESETS[meshId] ? meshId : 'geo_180';
   currentTier = targetTier;
   elVictory.classList.add('hidden');
   victoryShown = false;
@@ -589,20 +614,18 @@ function startNewGame(sizeN = currentSizeN, targetTier = currentTier, abandonRea
   elapsedSec = 0;
   elTime.textContent = '00:00';
 
-  document.querySelectorAll('.size-btn').forEach(btn => {
-    btn.classList.toggle('active', Number(btn.dataset.size) === sizeN);
-  });
+  if (elMeshSelect.value !== currentMeshId) elMeshSelect.value = currentMeshId;
   if (elTierSelect.value !== targetTier) elTierSelect.value = targetTier;
 
   const runGeneration = () => {
-    topo = buildGeodesicTopology(sizeN);
-    const { puzzle, matched, attempts } = generatePuzzleForTier(topo, targetTier);
+    topo = buildTopologyByPreset(currentMeshId);
+    const { puzzle, matched, attempts } = generatePuzzleForTier(topo, targetTier, fixedSeed);
     game = puzzle;
     elGenStatus.classList.add('hidden');
     startTime = performance.now();
     timerRunning = true;
 
-    updateDifficultyBadge(game.difficulty, game.solver);
+    updateDifficultyBadge(game.difficulty, game.solver, game.seed);
     if (game.isUnique) {
       elSolverBadge.textContent = game.mutations > 0 ? `Unique ✓ (${game.mutations})` : 'Unique ✓';
       elSolverBadge.className = 'text-[10px] mono px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
@@ -611,17 +634,17 @@ function startNewGame(sizeN = currentSizeN, targetTier = currentTier, abandonRea
       elSolverBadge.className = 'text-[10px] mono px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30';
     }
 
-    if (targetTier !== 'Any' && !matched) {
+    if (targetTier !== 'Any' && !matched && !fixedSeed) {
       showToast(`Closest to ${targetTier}: ${game.difficulty.tier} · ${game.difficulty.score.toFixed(1)} (${attempts} tries)`);
     }
 
-    buildSphereVisuals();
-    telemetry.startAttempt({ sizeN, targetTier, topo, game, gfx: GFX });
+    buildMeshVisuals();
+    telemetry.startAttempt({ meshId: currentMeshId, targetTier, topo, game, gfx: GFX });
     const res = refreshNetworkVisuals();
     checkVictory(res);
   };
 
-  if (targetTier !== 'Any') {
+  if (targetTier !== 'Any' && !fixedSeed) {
     elGenStatusText.textContent = `Searching ${targetTier} board...`;
     elGenStatus.classList.remove('hidden');
     setTimeout(runGeneration, 16);
@@ -897,13 +920,13 @@ function bindEvents() {
     if (game && !victoryShown) telemetry.finish('abandoned', 'page_unload', game, true);
   });
 
-  document.querySelectorAll('.size-btn').forEach(btn => {
-    btn.addEventListener('click', () => startNewGame(Number(btn.dataset.size), currentTier, 'size_change'));
+  elMeshSelect.addEventListener('change', () => {
+    startNewGame(elMeshSelect.value, currentTier, 'mesh_change');
   });
   elTierSelect.addEventListener('change', () => {
-    startNewGame(currentSizeN, elTierSelect.value, 'tier_change');
+    startNewGame(currentMeshId, elTierSelect.value, 'tier_change');
   });
-  document.getElementById('btn-new').addEventListener('click', () => startNewGame(currentSizeN, currentTier, 'new_game'));
+  document.getElementById('btn-new').addEventListener('click', () => startNewGame(currentMeshId, currentTier, 'new_game'));
   document.getElementById('btn-find').addEventListener('click', findNearestUnpowered);
   document.getElementById('btn-clear-locks').addEventListener('click', () => {
     let cleared = 0;
@@ -923,7 +946,7 @@ function bindEvents() {
     }
   });
   document.getElementById('btn-vic-inspect').addEventListener('click', () => elVictory.classList.add('hidden'));
-  document.getElementById('btn-vic-again').addEventListener('click', () => startNewGame(currentSizeN, currentTier, 'play_again'));
+  document.getElementById('btn-vic-again').addEventListener('click', () => startNewGame(currentMeshId, currentTier, 'play_again'));
 }
 
 function renderFrame(now) {
@@ -956,5 +979,9 @@ function renderFrame(now) {
 
 window.addEventListener('load', () => {
   initThree();
-  startNewGame(3, 'Any', 'init');
+  const params = new URLSearchParams(window.location.search);
+  const initMesh = params.get('mesh') || 'geo_180';
+  const initTier = params.get('tier') || 'Any';
+  const initSeed = params.get('seed') || null;
+  startNewGame(initMesh, initTier, 'init', initSeed);
 });
