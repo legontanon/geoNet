@@ -115,7 +115,7 @@ export function extractGameFieldTopology(baseTopo, namedSets, gameFieldName = 'a
     throw new Error(`NamedSet "${fieldName}" contains 0 complete polygons (select all vertices of at least 1 polygon).`);
   }
 
-  const subTopo = buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e5 });
+  const subTopo = buildPolygonTopology(rawPolygons, { forceConvexOutward: false, weldPrecision: 1e4 });
   subTopo.presetId = `${baseTopo.presetId || 'mesh'}__${fieldName}`;
   subTopo.presetLabel = `${baseTopo.presetLabel || baseTopo.presetId} [${fieldName}]`;
   return {

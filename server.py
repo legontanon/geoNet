@@ -210,6 +210,10 @@ def resolve_level_spec(level_obj: dict) -> dict:
             custom_mesh = read_object("meshes", mid)
             if custom_mesh is not None:
                 board["customMesh"] = custom_mesh
+    if "startPoint" in level_obj and level_obj["startPoint"] is not None:
+        resolved["startPoint"] = copy.deepcopy(level_obj["startPoint"])
+    if "factoryId" in level_obj and level_obj["factoryId"] is not None:
+        resolved["factoryId"] = level_obj["factoryId"]
     return resolved
 
 

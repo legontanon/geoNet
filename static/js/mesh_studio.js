@@ -51,6 +51,10 @@ const elBtnAlignXY = document.getElementById('btn-align-xy');
 const elBtnAlignXZ = document.getElementById('btn-align-xz');
 const elBtnAlignZY = document.getElementById('btn-align-zy');
 const elBtnAddBarycenter = document.getElementById('btn-add-barycenter');
+const elBtnSplitInPolys = document.getElementById('btn-split-in-polys');
+const elSplitPolysSides = document.getElementById('split-polys-sides');
+const elBtnSplitFacetTris = document.getElementById('btn-split-facet-tris');
+const elSplitLinkParts = document.getElementById('split-link-parts');
 const elPolyOpacity = document.getElementById('inp-poly-opacity');
 const elPolyOpacityVal = document.getElementById('val-poly-opacity');
 const elNodeScale = document.getElementById('inp-node-scale');
@@ -455,6 +459,14 @@ function updateSelectionHUD() {
   if (elBtnAlignXY) elBtnAlignXY.disabled = noFullFace;
   if (elBtnAlignXZ) elBtnAlignXZ.disabled = noFullFace;
   if (elBtnAlignZY) elBtnAlignZY.disabled = noFullFace;
+  if (elBtnSplitInPolys) {
+    elBtnSplitInPolys.disabled = !fullFaces.some(f => doc.faces[f].length >= 4);
+  }
+  if (elBtnSplitFacetTris) {
+    const canSplitFacet = fullFaces.some(f => doc.faces[f].length >= 4) ||
+      (fullFaces.length > 0 && selectedNodes.size > Math.min(...fullFaces.map(f => doc.faces[f].length)));
+    elBtnSplitFacetTris.disabled = !canSplitFacet;
+  }
   if (elBtnAddBarycenter) {
     elBtnAddBarycenter.disabled = !(nSel >= 3 && areNodesCoplanar(selectedNodes).coplanar);
   }
@@ -532,259 +544,244 @@ function isSubsetOf(name, candidateNodes = selectedNodes) {
   return true;
 }
 
-/**
- * Compute AND (2+), OR (2+), or XOR (exactly 2) across existing NamedSets.
- */
-function computeNamedSetOp(operator, setNames) {
-  const op = String(operator || '').trim().toUpperCase();
-  if (op !== 'AND' && op !== 'OR' && op !== 'XOR') {
-    return { ok: false, error: `Unsupported operator "${operator}" (use AND, OR, or XOR)` };
-  }
-  const names = Array.isArray(setNames)
-    ? Array.from(new Set(setNames.map(s => String(s || '').trim()).filter(Boolean)))
-    : [];
-
-  if (op === 'XOR' && names.length !== 2) {
-    return { ok: false, error: 'XOR requires exactly 2 NamedSets' };
-  }
-  if ((op === 'AND' || op === 'OR') && names.length < 2) {
-    return { ok: false, error: `${op} requires at least 2 NamedSets` };
-  }
-
-  const sets = [];
-  for (const n of names) {
-    if (!Array.isArray(doc.namedSets[n])) {
-      return { ok: false, error: `NamedSet "${n}" not found` };
-    }
-    sets.push(new Set(doc.namedSets[n]));
-  }
-
-  let result = [];
-  if (op === 'OR') {
-    const union = new Set();
-    for (const s of sets) for (const vi of s) union.add(vi);
-    result = Array.from(union);
-  } else if (op === 'AND') {
-    const [first, ...rest] = sets;
-    for (const vi of first) {
-      if (rest.every(s => s.has(vi))) result.push(vi);
-    }
-  } else if (op === 'XOR') {
-    const [a, b] = sets;
-    for (const vi of a) if (!b.has(vi)) result.push(vi);
-    for (const vi of b) if (!a.has(vi)) result.push(vi);
-  }
-
-  const V = doc.vertices.length;
-  result = result.filter(i => Number.isInteger(i) && i >= 0 && i < V).sort((a, b) => a - b);
-  return { ok: true, op, sources: names, nodes: result };
-}
-
-function combineNamedSets(name, operator, setNames, { selectResult = false } = {}) {
-  const cleanName = String(name || '').trim();
-  if (!cleanName) {
-    showToast('Enter a name for the new NamedSet');
-    return { ok: false, error: 'missing_name' };
-  }
-  if (isBuiltinNamedSet(cleanName)) {
-    showToast(`"${cleanName}" is a built-in auto-updated NamedSet`);
-    return { ok: false, error: 'reserved_name' };
-  }
-
-  const res = computeNamedSetOp(operator, setNames);
-  if (!res.ok) {
-    showToast(res.error);
-    return res;
-  }
-
-  doc.namedSets[cleanName] = res.nodes;
-  renderNamedSetsUI(cleanName);
-  if (selectResult) {
-    selectedNodes.clear();
-    for (const vi of res.nodes) selectedNodes.add(vi);
-    updateAllTransformsAndColors();
-  }
-  markDirty();
-  showToast(`Created "${cleanName}" via ${res.op}(${res.sources.join(', ')}) → ${res.nodes.length} nodes`);
-  return { ok: true, name: cleanName, op: res.op, sources: res.sources, count: res.nodes.length, nodes: res.nodes };
-}
-
-function updateNamedSetStatus() {
-  const activeName = elNsSelect.value;
-  const exists = Boolean(activeName && Array.isArray(doc.namedSets[activeName]));
-  elBtnNsUse.disabled = !exists;
-  elBtnNsDelete.disabled = !exists || isBuiltinNamedSet(activeName);
-  if (!exists) {
-    elNsStatus.textContent = 'Save selections as NamedSets for reuse & localized ops.';
-    return;
-  }
-  const setNodes = doc.namedSets[activeName];
-  const sub = isSubsetOf(activeName, selectedNodes);
-  const autoTag = isBuiltinNamedSet(activeName) ? ' (auto)' : '';
-  elNsStatus.textContent =
-    `"${activeName}"${autoTag}: ${setNodes.length} node${setNodes.length === 1 ? '' : 's'} · ` +
-    `isSubsetOf: ${sub ? 'true ✓' : 'false'}`;
-}
+const COPLANAR_PLANE_TOL = 1e-3;
+const COPLANAR_NORMAL_DOT = 0.998;
 
 function renderNamedSetsUI(selectName = null) {
   syncAllNamedSet();
   const prev = selectName !== null ? selectName : elNsSelect.value;
-  const customNames = Object.keys(doc.namedSets)
-    .filter(n => !isBuiltinNamedSet(n))
-    .sort();
+  const customNames = Object.keys(doc.namedSets).filter(n => !isBuiltinNamedSet(n)).sort();
   const names = [BUILTIN_ALL_SET, BUILTIN_NONE_SET, ...customNames];
-  elNsSelect.innerHTML = '';
-  for (const name of names) {
-    const opt = document.createElement('option');
-    opt.value = name;
-    const suffix = isBuiltinNamedSet(name) ? ' · auto' : '';
-    opt.textContent = `${name} (${doc.namedSets[name].length} nodes${suffix})`;
-    elNsSelect.appendChild(opt);
-  }
+
+  elNsSelect.innerHTML = names.map(n => {
+    const cnt = (doc.namedSets[n] || []).length;
+    const tag = isBuiltinNamedSet(n) ? ' · auto' : '';
+    return `<option value="${n}">${n} (${cnt} nodes${tag})</option>`;
+  }).join('');
+
   elNsSelect.value = names.includes(prev) ? prev : BUILTIN_ALL_SET;
   updateNamedSetStatus();
 }
 
-function syncDocHeader() {
-  elDocId.textContent = doc.id;
-  elDocTitleHdr.textContent = doc.title;
-  elInpId.value = doc.id;
-  elInpTitle.value = doc.title;
-  elDocDirty.classList.toggle('hidden', !doc.dirty);
-  elBtnUndo.disabled = undoStack.length === 0;
+function updateNamedSetStatus() {
+  const chosen = elNsSelect.value;
+  const exists = Boolean(chosen && Array.isArray(doc.namedSets[chosen]));
+  elBtnNsUse.disabled = !exists;
+  elBtnNsDelete.disabled = !exists || isBuiltinNamedSet(chosen);
+  if (!exists) {
+    elNsStatus.textContent = 'Save selections as NamedSets for reuse & localized ops.';
+    return;
+  }
+  const sub = isSubsetOf(chosen, selectedNodes);
+  elNsStatus.textContent = `isSubsetOf("${chosen}"): ${sub ? 'true ✓' : 'false'} (${doc.namedSets[chosen].length} nodes)`;
 }
 
-function markDirty() {
-  doc.dirty = true;
+function computeNamedSetOp(operator, setNames) {
+  const op = String(operator || 'AND').toUpperCase();
+  const list = Array.isArray(setNames) ? setNames.filter(n => Array.isArray(doc.namedSets[n])) : [];
+  if (op === 'XOR') {
+    if (list.length !== 2) return { ok: false, error: 'XOR requires exactly 2 NamedSets.' };
+    const a = new Set(doc.namedSets[list[0]]);
+    const b = new Set(doc.namedSets[list[1]]);
+    const out = [];
+    for (const v of a) if (!b.has(v)) out.push(v);
+    for (const v of b) if (!a.has(v)) out.push(v);
+    out.sort((x, y) => x - y);
+    return { ok: true, nodes: out };
+  }
+  if (list.length < 2) return { ok: false, error: `${op} requires at least 2 NamedSets.` };
+  if (op === 'AND') {
+    let cur = new Set(doc.namedSets[list[0]]);
+    for (let i = 1; i < list.length; i++) {
+      const next = new Set(doc.namedSets[list[i]]);
+      cur = new Set([...cur].filter(v => next.has(v)));
+    }
+    return { ok: true, nodes: Array.from(cur).sort((x, y) => x - y) };
+  }
+  if (op === 'OR') {
+    const out = new Set();
+    for (const n of list) for (const v of doc.namedSets[n]) out.add(v);
+    return { ok: true, nodes: Array.from(out).sort((x, y) => x - y) };
+  }
+  return { ok: false, error: `Unknown operator: ${op}` };
+}
+
+function combineNamedSets(name, operator, setNames, { selectResult = false } = {}) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName || isBuiltinNamedSet(cleanName)) {
+    showToast('Enter a valid custom name for the combined NamedSet');
+    return { ok: false, error: 'invalid_name' };
+  }
+  const calc = computeNamedSetOp(operator, setNames);
+  if (!calc.ok) {
+    showToast(calc.error);
+    return calc;
+  }
+  doc.namedSets[cleanName] = calc.nodes;
+  renderNamedSetsUI(cleanName);
+  markDirty();
+  if (selectResult) {
+    useNamedSetAsSelection(cleanName);
+  } else {
+    showToast(`Created NamedSet "${cleanName}" (${calc.nodes.length} nodes)`);
+  }
+  return { ok: true, name: cleanName, count: calc.nodes.length, nodes: calc.nodes };
+}
+
+// --- Document Lifecycle (Dirty, Undo, Load, Open, Save) ---
+function syncDocHeader() {
+  elDocId.textContent = doc.id || 'untitled';
+  elDocTitleHdr.textContent = doc.title || doc.id || 'Untitled Mesh';
+  elDocDirty.classList.toggle('hidden', !doc.dirty);
+  if (elInpId.value !== doc.id) elInpId.value = doc.id;
+  if (elInpTitle.value !== doc.title) elInpTitle.value = doc.title;
+  if (elBtnUndo) elBtnUndo.disabled = undoStack.length === 0;
+}
+
+function markDirty(isDirty = true) {
+  doc.dirty = Boolean(isDirty);
   syncDocHeader();
 }
 
 function pushUndoSnapshot() {
   undoStack.push({
-    vertices: doc.vertices.map(v => [v.x, v.y, v.z]),
+    vertices: doc.vertices.map(v => v.clone()),
     faces: doc.faces.map(fv => fv.slice()),
-    namedSets: JSON.parse(JSON.stringify(doc.namedSets))
+    namedSets: Object.fromEntries(
+      Object.entries(doc.namedSets).map(([k, arr]) => [k, arr.slice()])
+    ),
+    selection: Array.from(selectedNodes)
   });
   if (undoStack.length > 40) undoStack.shift();
-  elBtnUndo.disabled = false;
+  if (elBtnUndo) elBtnUndo.disabled = false;
 }
 
 function undo() {
-  if (undoStack.length === 0) return;
-  const prev = undoStack.pop();
-  const topoChanged = prev.vertices.length !== doc.vertices.length ||
-    prev.faces.length !== doc.faces.length ||
-    prev.faces.some((fv, i) => fv.length !== doc.faces[i].length || fv.some((v, j) => v !== doc.faces[i][j]));
-
-  doc.vertices = prev.vertices.map(p => new THREE.Vector3(p[0], p[1], p[2]));
-  doc.faces = prev.faces.map(fv => fv.slice());
-  if (prev.namedSets) {
-    doc.namedSets = JSON.parse(JSON.stringify(prev.namedSets));
+  const snap = undoStack.pop();
+  if (!snap) return false;
+  doc.vertices = snap.vertices;
+  doc.faces = snap.faces;
+  doc.namedSets = snap.namedSets || {};
+  selectedNodes.clear();
+  for (const vi of snap.selection) {
+    if (vi >= 0 && vi < doc.vertices.length) selectedNodes.add(vi);
   }
-  syncAllNamedSet();
-  renderNamedSetsUI();
-
-  if (topoChanged) {
-    selectedNodes.clear();
-    rebuildVisuals();
-  } else {
-    updateAllTransformsAndColors();
-  }
-  markDirty();
+  hoveredNode = -1;
+  hoveredLink = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  syncDocHeader();
   showToast('Undid last mesh edit');
-  elBtnUndo.disabled = undoStack.length === 0;
+  return true;
 }
 
-// --- Load Topology into Editable Document ---
-function loadFromTopology(topo, { id, title, isSavedOnServer = false, namedSets = null }) {
+function loadFromTopology(topo, { id = 'untitled_mesh', title = 'Untitled Mesh', isSavedOnServer = false, namedSets = null } = {}) {
   doc.id = sanitizeId(id) || 'untitled_mesh';
   doc.title = title || doc.id;
-  doc.isSavedOnServer = isSavedOnServer;
+  doc.isSavedOnServer = Boolean(isSavedOnServer);
   doc.dirty = !isSavedOnServer;
   doc.vertices = topo.vertices.map(v => v.clone());
   doc.faces = topo.faces.map(fv => fv.slice());
   doc.namedSets = {};
   if (namedSets && typeof namedSets === 'object') {
-    const V = doc.vertices.length;
     for (const [k, arr] of Object.entries(namedSets)) {
-      if (isBuiltinNamedSet(k)) continue;
-      if (Array.isArray(arr)) {
-        doc.namedSets[k] = Array.from(new Set(arr.filter(i => Number.isInteger(i) && i >= 0 && i < V))).sort((a, b) => a - b);
-      }
+      if (isBuiltinNamedSet(k) || !Array.isArray(arr)) continue;
+      doc.namedSets[k] = arr.filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length);
     }
   }
-  syncAllNamedSet();
   selectedNodes.clear();
   undoStack.length = 0;
   hoveredNode = -1;
   hoveredLink = -1;
   hoveredFace = -1;
   rebuildVisuals();
-  renderNamedSetsUI();
   syncDocHeader();
   if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
 }
 
-function exportDocumentSpec() {
-  syncAllNamedSet();
-  const spec = {
-    id: sanitizeId(elInpId.value) || doc.id,
-    kind: 'mesh',
-    title: elInpTitle.value.trim() || doc.title || doc.id,
-    format: 'polygons',
-    vertices: doc.vertices.map(v => [+v.x.toFixed(5), +v.y.toFixed(5), +v.z.toFixed(5)]),
-    faces: doc.faces.map(fv => fv.slice()),
-    namedSets: JSON.parse(JSON.stringify(doc.namedSets))
-  };
-  return spec;
-}
-
-// --- Server File Operations (Open, New, New from Existing, Save, Save As) ---
-async function openMeshById(id) {
+async function openMeshById(meshId) {
+  const cleanId = sanitizeId(meshId);
+  if (!cleanId) return false;
   try {
-    const resp = await fetch(`/api/meshes/${encodeURIComponent(id)}`);
+    const resp = await fetch(`/api/meshes/${encodeURIComponent(cleanId)}`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const spec = await resp.json();
     registerCustomMesh(spec);
-    const topo = buildTopologyByPreset(spec.id);
-    loadFromTopology(topo, {
-      id: spec.id,
-      title: spec.title || spec.id,
-      isSavedOnServer: true,
-      namedSets: spec.namedSets || null
-    });
-    showToast(`Opened mesh: ${spec.id}`);
+
+    if (spec.format === 'polygons' && Array.isArray(spec.vertices) && Array.isArray(spec.faces)) {
+      doc.id = spec.id || cleanId;
+      doc.title = spec.title || doc.id;
+      doc.isSavedOnServer = true;
+      doc.dirty = false;
+      doc.vertices = spec.vertices.map(v => new THREE.Vector3(Number(v[0]) || 0, Number(v[1]) || 0, Number(v[2]) || 0));
+      doc.faces = spec.faces.map(fv => fv.slice());
+      doc.namedSets = {};
+      if (spec.namedSets && typeof spec.namedSets === 'object') {
+        for (const [k, arr] of Object.entries(spec.namedSets)) {
+          if (isBuiltinNamedSet(k) || !Array.isArray(arr)) continue;
+          doc.namedSets[k] = arr.filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length);
+        }
+      }
+      selectedNodes.clear();
+      undoStack.length = 0;
+      hoveredNode = -1;
+      hoveredLink = -1;
+      hoveredFace = -1;
+      rebuildVisuals();
+      syncDocHeader();
+      if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
+    } else {
+      const topo = buildTopologyByPreset(spec.id || cleanId);
+      loadFromTopology(topo, {
+        id: spec.id || cleanId,
+        title: spec.title || cleanId,
+        isSavedOnServer: true,
+        namedSets: spec.namedSets || null
+      });
+    }
+    showToast(`Opened mesh "${doc.id}"`);
+    return true;
   } catch (err) {
     showToast(`Open failed: ${err.message}`);
+    return false;
   }
 }
 
-async function saveMeshToId(targetId, targetTitle) {
-  const cleanId = sanitizeId(targetId);
+async function saveMeshToId(id, title) {
+  const cleanId = sanitizeId(id || doc.id);
   if (!cleanId) {
-    showToast('Enter a valid mesh ID first');
+    showToast('Invalid mesh ID');
     return false;
   }
-  doc.id = cleanId;
-  doc.title = (targetTitle || '').trim() || cleanId;
-  elInpId.value = doc.id;
-  elInpTitle.value = doc.title;
+  const cleanTitle = String(title || doc.title || cleanId).trim() || cleanId;
+  syncAllNamedSet();
 
-  const spec = exportDocumentSpec();
+  const payload = {
+    id: cleanId,
+    kind: 'mesh',
+    title: cleanTitle,
+    format: 'polygons',
+    vertices: doc.vertices.map(v => [+v.x.toFixed(6), +v.y.toFixed(6), +v.z.toFixed(6)]),
+    faces: doc.faces.map(fv => fv.slice()),
+    namedSets: doc.namedSets
+  };
+
   try {
     const resp = await fetch(`/api/meshes/${encodeURIComponent(cleanId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(spec)
+      body: JSON.stringify(payload)
     });
     const data = await resp.json();
     if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-    registerCustomMesh(spec);
+    doc.id = cleanId;
+    doc.title = cleanTitle;
     doc.isSavedOnServer = true;
     doc.dirty = false;
+    registerCustomMesh(payload);
     syncDocHeader();
     if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
-    showToast(`Saved mesh: ${cleanId}`);
+    showToast(`Saved mesh "${cleanId}"`);
     return true;
   } catch (err) {
     showToast(`Save failed: ${err.message}`);
@@ -792,34 +789,29 @@ async function saveMeshToId(targetId, targetTitle) {
   }
 }
 
-// --- Raycast Picking (Nodes + Transparentish Polygon Surfaces) ---
-function pickTarget(clientX, clientY) {
+// --- Viewport Picking, Orbit, Zoom & Keyboard Shortcuts ---
+function pickStudioTarget(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
   pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerNDC, camera);
 
-  // 1) Prioritize vertex node spheres
-  if (showNodes && nodeInstMesh) {
-    const nodeHits = raycaster.intersectObject(nodeInstMesh, false);
-    if (nodeHits.length > 0 && nodeHits[0].instanceId !== undefined && nodeHits[0].instanceId < doc.vertices.length) {
-      return { type: 'node', id: nodeHits[0].instanceId };
+  if (showNodes && nodeInstMesh && doc.vertices.length > 0) {
+    const hits = raycaster.intersectObject(nodeInstMesh, false);
+    if (hits.length > 0 && hits[0].instanceId !== undefined && hits[0].instanceId < doc.vertices.length) {
+      return { type: 'node', id: hits[0].instanceId };
     }
   }
-
-  // 2) Next prioritize edge link pipes
-  if (showLinks && linkInstMesh) {
-    const linkHits = raycaster.intersectObject(linkInstMesh, false);
-    if (linkHits.length > 0 && linkHits[0].instanceId !== undefined && linkHits[0].instanceId < doc.edges.length) {
-      return { type: 'link', id: linkHits[0].instanceId };
+  if (showLinks && linkInstMesh && doc.edges.length > 0) {
+    const hits = raycaster.intersectObject(linkInstMesh, false);
+    if (hits.length > 0 && hits[0].instanceId !== undefined && hits[0].instanceId < doc.edges.length) {
+      return { type: 'link', id: hits[0].instanceId };
     }
   }
-
-  // 3) Otherwise pick polygon surface
-  if (showPolys && polyMesh) {
-    const polyHits = raycaster.intersectObject(polyMesh, false);
-    if (polyHits.length > 0) {
-      const triIdx = Math.floor(polyHits[0].faceIndex);
+  if (showPolys && polyMesh && doc.faces.length > 0) {
+    const hits = raycaster.intersectObject(polyMesh, false);
+    if (hits.length > 0) {
+      const triIdx = Math.floor(hits[0].faceIndex);
       if (triIdx >= 0 && triIdx < doc.faceTriToFace.length) {
         return { type: 'face', id: doc.faceTriToFace[triIdx] };
       }
@@ -828,61 +820,34 @@ function pickTarget(clientX, clientY) {
   return { type: 'none', id: -1 };
 }
 
-function setHover(target) {
+function setHoverTarget(target) {
   const nextNode = target.type === 'node' ? target.id : -1;
   const nextLink = target.type === 'link' ? target.id : -1;
   const nextFace = target.type === 'face' ? target.id : -1;
-  if (nextNode === hoveredNode && nextLink === hoveredLink && nextFace === hoveredFace) return;
+  if (hoveredNode === nextNode && hoveredLink === nextLink && hoveredFace === nextFace) return;
+
   hoveredNode = nextNode;
   hoveredLink = nextLink;
   hoveredFace = nextFace;
 
   if (hoveredNode !== -1) {
     const v = doc.vertices[hoveredNode];
-    elHoverReadout.textContent = `Node #${hoveredNode} (${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}) ${selectedNodes.has(hoveredNode) ? '[Selected]' : ''}`;
+    elHoverReadout.textContent = `Node #${hoveredNode} (${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)})`;
     elHoverReadout.classList.remove('hidden');
-    container.classList.add('hover-tile');
   } else if (hoveredLink !== -1) {
     const [u, v] = doc.edges[hoveredLink];
-    elHoverReadout.textContent = `Link #${hoveredLink} (nodes ${u} ↔ ${v}) — click to invert both`;
+    elHoverReadout.textContent = `Link #${hoveredLink} (${u} ↔ ${v})`;
     elHoverReadout.classList.remove('hidden');
-    container.classList.add('hover-tile');
   } else if (hoveredFace !== -1) {
     const fv = doc.faces[hoveredFace];
-    elHoverReadout.textContent = `Poly #${hoveredFace} (${fv.length}-gon · nodes [${fv.join(', ')}])`;
+    elHoverReadout.textContent = `Poly #${hoveredFace} (${fv.length}-gon: [${fv.join(', ')}])`;
     elHoverReadout.classList.remove('hidden');
-    container.classList.add('hover-tile');
   } else {
     elHoverReadout.classList.add('hidden');
-    container.classList.remove('hover-tile');
   }
-  updateAllTransformsAndColors();
-}
 
-function handleViewportClick(target) {
-  if (target.type === 'node') {
-    if (selectedNodes.has(target.id)) selectedNodes.delete(target.id);
-    else selectedNodes.add(target.id);
-    updateAllTransformsAndColors();
-  } else if (target.type === 'link') {
-    const edge = doc.edges[target.id];
-    if (!edge) return;
-    const [u, v] = edge;
-    if (selectedNodes.has(u)) selectedNodes.delete(u); else selectedNodes.add(u);
-    if (selectedNodes.has(v)) selectedNodes.delete(v); else selectedNodes.add(v);
-    updateAllTransformsAndColors();
-  } else if (target.type === 'face') {
-    const fv = doc.faces[target.id];
-    if (!fv || fv.length === 0) return;
-    // Toggle face's vertices: if all are selected -> remove them; otherwise add all of them
-    const allSelected = fv.every(v => selectedNodes.has(v));
-    if (allSelected) {
-      for (const v of fv) selectedNodes.delete(v);
-    } else {
-      for (const v of fv) selectedNodes.add(v);
-    }
-    updateAllTransformsAndColors();
-  }
+  container.classList.toggle('hover-tile', hoveredNode !== -1 || hoveredLink !== -1 || hoveredFace !== -1);
+  updateAllTransformsAndColors();
 }
 
 function bindViewportEvents() {
@@ -901,18 +866,19 @@ function bindViewportEvents() {
 
   dom.addEventListener('pointermove', e => {
     if (!isPointerDown) {
-      setHover(pickTarget(e.clientX, e.clientY));
+      setHoverTarget(pickStudioTarget(e.clientX, e.clientY));
       return;
     }
-    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 5) {
+    const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+    if (dist > 5) {
       pointerMoved = true;
       container.classList.add('dragging');
-      setHover({ type: 'none', id: -1 });
+      setHoverTarget({ type: 'none', id: -1 });
     }
     if (pointerMoved) {
       const dx = e.clientX - pointerPrevPos.x;
       const dy = e.clientY - pointerPrevPos.y;
-      const angle = Math.hypot(dx, dy) * 0.0055;
+      const angle = Math.hypot(dx, dy) * 0.006;
       if (angle > 1e-5) {
         const axis = new THREE.Vector3(dy, dx, 0).normalize();
         const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
@@ -929,14 +895,32 @@ function bindViewportEvents() {
     isPointerDown = false;
     container.classList.remove('dragging');
     try { dom.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (!pointerMoved && e.button === 0) {
-      handleViewportClick(pickTarget(e.clientX, e.clientY));
+
+    if (pointerMoved) return;
+    const hit = pickStudioTarget(e.clientX, e.clientY);
+    if (hit.type === 'node') {
+      if (selectedNodes.has(hit.id)) selectedNodes.delete(hit.id);
+      else selectedNodes.add(hit.id);
+      updateAllTransformsAndColors();
+    } else if (hit.type === 'link') {
+      const [u, v] = doc.edges[hit.id];
+      if (selectedNodes.has(u)) selectedNodes.delete(u); else selectedNodes.add(u);
+      if (selectedNodes.has(v)) selectedNodes.delete(v); else selectedNodes.add(v);
+      updateAllTransformsAndColors();
+    } else if (hit.type === 'face') {
+      const fv = doc.faces[hit.id];
+      const allSel = fv.every(vi => selectedNodes.has(vi));
+      for (const vi of fv) {
+        if (allSel) selectedNodes.delete(vi);
+        else selectedNodes.add(vi);
+      }
+      updateAllTransformsAndColors();
     }
   });
 
   dom.addEventListener('wheel', e => {
     e.preventDefault();
-    targetZoom = Math.max(2.0, Math.min(12.0, targetZoom + e.deltaY * 0.0045));
+    targetZoom = Math.max(2.0, Math.min(14.0, targetZoom + e.deltaY * 0.0045));
     requestRender();
   }, { passive: false });
 
@@ -950,7 +934,8 @@ function bindViewportEvents() {
   });
 
   window.addEventListener('keydown', e => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'Escape') {
       selectedNodes.clear();
       updateAllTransformsAndColors();
@@ -964,33 +949,35 @@ function bindViewportEvents() {
   });
 }
 
-// --- Sculpting Operations ---
-function computeSelectionAverageNormal(indices) {
-  const n = new THREE.Vector3();
-  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), cr = new THREE.Vector3();
-  const idxSet = new Set(indices);
+// --- Sculpt, Axis & Transform Operations ---
+function computeSelectionAverageNormal(nodeList) {
+  const selSet = new Set(nodeList);
+  const avg = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const cr = new THREE.Vector3();
   for (const fv of doc.faces) {
-    if (fv.length < 3) continue;
-    if (!fv.some(v => idxSet.has(v))) continue;
-    e1.subVectors(doc.vertices[fv[1]], doc.vertices[fv[0]]);
-    e2.subVectors(doc.vertices[fv[2]], doc.vertices[fv[0]]);
-    cr.crossVectors(e1, e2);
-    if (cr.lengthSq() > 1e-10) n.add(cr.normalize());
+    if (fv.length >= 3 && fv.some(vi => selSet.has(vi))) {
+      e1.subVectors(doc.vertices[fv[1]], doc.vertices[fv[0]]);
+      e2.subVectors(doc.vertices[fv[2]], doc.vertices[fv[0]]);
+      cr.crossVectors(e1, e2);
+      if (cr.lengthSq() > 1e-12) avg.add(cr.normalize());
+    }
   }
-  if (n.lengthSq() > 1e-10) return n.normalize();
-  return new THREE.Vector3(0, 1, 0);
+  if (avg.lengthSq() > 1e-10) return avg.normalize();
+  for (const vi of nodeList) avg.add(doc.vertices[vi]);
+  return avg.lengthSq() > 1e-10 ? avg.normalize() : new THREE.Vector3(0, 0, 1);
 }
 
-function displaceNodes(indices, amount, along = 'radial') {
-  const list = Array.from(indices).filter(i => i >= 0 && i < doc.vertices.length);
+function displaceNodes(nodeIds, amount, along = 'radial') {
+  const list = Array.from(nodeIds);
   if (list.length === 0) {
-    showToast('Select at least one node first');
-    return 0;
+    showToast('Select at least 1 node first');
+    return;
   }
   pushUndoSnapshot();
   const avgNorm = along === 'normal' ? computeSelectionAverageNormal(list) : null;
   const dir = new THREE.Vector3();
-
   for (const vi of list) {
     const v = doc.vertices[vi];
     if (along === 'x') dir.set(1, 0, 0);
@@ -1006,17 +993,17 @@ function displaceNodes(indices, amount, along = 'radial') {
   }
   updateAllTransformsAndColors();
   markDirty();
-  return list.length;
 }
 
 function smoothSelectedNodes(factor = 0.35) {
-  if (selectedNodes.size === 0) {
-    showToast('Select at least one node first');
+  const list = Array.from(selectedNodes);
+  if (list.length === 0) {
+    showToast('Select at least 1 node to smooth');
     return;
   }
   pushUndoSnapshot();
   const nextPos = new Map();
-  for (const vi of selectedNodes) {
+  for (const vi of list) {
     const nbs = Array.from(doc.vertAdj[vi] || []);
     if (nbs.length === 0) continue;
     const avg = new THREE.Vector3();
@@ -1027,128 +1014,89 @@ function smoothSelectedNodes(factor = 0.35) {
   for (const [vi, p] of nextPos.entries()) doc.vertices[vi].copy(p);
   updateAllTransformsAndColors();
   markDirty();
+  showToast(`Smoothed ${nextPos.size} node(s)`);
 }
 
-/**
- * AlignToPlane('XY' | 'XZ' | 'ZY'):
- * Active when all vertices of at least one polygon are selected.
- * Rotates the mesh around the origin so the selected polygon's outward normal
- * aligns with +Z (XY), +Y (XZ), or +X (ZY).
- */
-function alignToPlane(plane, opts = {}) {
+function computePolygonPlane(fv) {
+  const centroid = new THREE.Vector3();
+  const k = fv.length;
+  for (let i = 0; i < k; i++) centroid.add(doc.vertices[fv[i]]);
+  centroid.divideScalar(Math.max(1, k));
+
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < k; i++) {
+    const a = doc.vertices[fv[i]];
+    const b = doc.vertices[fv[(i + 1) % k]];
+    normal.x += (a.y - b.y) * (a.z + b.z);
+    normal.y += (a.z - b.z) * (a.x + b.x);
+    normal.z += (a.x - b.x) * (a.y + b.y);
+  }
+  if (normal.lengthSq() > 1e-12) normal.normalize();
+  return { centroid, normal };
+}
+
+function alignToPlane(targetAxis, label, { moveToPlane0 = false } = {}) {
   const fullFaces = getFullySelectedFaces();
   if (fullFaces.length === 0) {
-    showToast(`Select all vertices of a polygon to use Align${plane}()`);
-    return { ok: false, plane, alignedFaces: 0 };
+    showToast(`Select all vertices of a polygon to ${label}`);
+    return { ok: false, error: 'no_full_polygon_selected' };
   }
-
-  const avgNormal = new THREE.Vector3();
-  for (const f of fullFaces) {
-    const { normal } = computePolygonPlane(doc.faces[f]);
-    avgNormal.add(normal);
-  }
-  if (avgNormal.lengthSq() < 1e-12) {
-    showToast('Selected polygon has degenerate normal');
-    return { ok: false, plane, alignedFaces: 0 };
-  }
-  avgNormal.normalize();
-
-  const planeCfg = {
-    XY: { target: new THREE.Vector3(0, 0, 1), flipAxis: new THREE.Vector3(0, 1, 0), axisKey: 'z', axisLabel: '+Z' },
-    XZ: { target: new THREE.Vector3(0, 1, 0), flipAxis: new THREE.Vector3(1, 0, 0), axisKey: 'y', axisLabel: '+Y' },
-    ZY: { target: new THREE.Vector3(1, 0, 0), flipAxis: new THREE.Vector3(0, 1, 0), axisKey: 'x', axisLabel: '+X' }
-  }[plane] || { target: new THREE.Vector3(0, 0, 1), flipAxis: new THREE.Vector3(0, 1, 0), axisKey: 'z', axisLabel: '+Z' };
-
-  const q = new THREE.Quaternion();
-  const dot = avgNormal.dot(planeCfg.target);
-  if (dot < -0.999999) {
-    q.setFromAxisAngle(planeCfg.flipAxis, Math.PI);
-  } else if (dot < 0.999999) {
-    q.setFromUnitVectors(avgNormal, planeCfg.target);
-  }
+  const { centroid, normal } = computePolygonPlane(doc.faces[fullFaces[0]]);
+  if (normal.lengthSq() < 1e-12) return { ok: false, error: 'degenerate_polygon' };
 
   pushUndoSnapshot();
-  for (let i = 0; i < doc.vertices.length; i++) {
-    doc.vertices[i].applyQuaternion(q);
+  const q = new THREE.Quaternion().setFromUnitVectors(normal, targetAxis);
+  for (const v of doc.vertices) v.applyQuaternion(q);
+  if (moveToPlane0) {
+    const rotC = centroid.clone().applyQuaternion(q);
+    const offset = rotC.dot(targetAxis);
+    for (const v of doc.vertices) v.addScaledVector(targetAxis, -offset);
   }
-
-  if (opts && (opts.moveToZ0 || opts.moveToPlane0)) {
-    let sum = 0, count = 0;
-    for (const f of fullFaces) {
-      for (const vi of doc.faces[f]) { sum += doc.vertices[vi][planeCfg.axisKey]; count++; }
-    }
-    const avg = count > 0 ? sum / count : 0;
-    for (let i = 0; i < doc.vertices.length; i++) doc.vertices[i][planeCfg.axisKey] -= avg;
-  }
-
   updateAllTransformsAndColors();
   markDirty();
-  showToast(`Aligned ${fullFaces.length} polygon${fullFaces.length === 1 ? '' : 's'} to ${plane} plane (normal → ${planeCfg.axisLabel})`);
-  return { ok: true, plane, alignedFaces: fullFaces.length };
+  showToast(`${label} applied on poly #${fullFaces[0]}`);
+  return { ok: true, faceId: fullFaces[0] };
 }
 
-function alignXY(opts = {}) { return alignToPlane('XY', opts); }
-function alignXZ(opts = {}) { return alignToPlane('XZ', opts); }
-function alignZY(opts = {}) { return alignToPlane('ZY', opts); }
+function alignXY(opts) { return alignToPlane(new THREE.Vector3(0, 0, 1), 'AlignXY', opts); }
+function alignXZ(opts) { return alignToPlane(new THREE.Vector3(0, 1, 0), 'AlignXZ', opts); }
+function alignZY(opts) { return alignToPlane(new THREE.Vector3(1, 0, 0), 'AlignZY', opts); }
 
-/**
- * RecenterInX / Y / Z:
- * Translates all mesh vertices along the chosen axis so the bounding-box center
- * of the selected nodes (or the entire mesh if no nodes are selected) lies at 0.
- */
-function recenterInAxis(axis) {
-  if (doc.vertices.length === 0) return { ok: false, axis, offset: 0 };
-  const useSelection = selectedNodes.size > 0;
-  const indices = useSelection
-    ? Array.from(selectedNodes).filter(i => i >= 0 && i < doc.vertices.length)
+function recenterAxis(axisKey, label) {
+  const indices = selectedNodes.size > 0
+    ? Array.from(selectedNodes)
     : Array.from({ length: doc.vertices.length }, (_, i) => i);
-
+  if (indices.length === 0) return { ok: false, error: 'empty_mesh' };
   let minV = Infinity, maxV = -Infinity;
   for (const vi of indices) {
-    const val = doc.vertices[vi][axis];
+    const val = doc.vertices[vi][axisKey];
     if (val < minV) minV = val;
     if (val > maxV) maxV = val;
   }
-  const center = (minV + maxV) * 0.5;
-  if (Math.abs(center) < 1e-7) {
-    showToast(`Already centered in ${axis.toUpperCase()}`);
-    return { ok: true, axis, offset: 0 };
-  }
-
+  const shift = (minV + maxV) * 0.5;
   pushUndoSnapshot();
-  for (let i = 0; i < doc.vertices.length; i++) {
-    doc.vertices[i][axis] -= center;
-  }
+  for (const v of doc.vertices) v[axisKey] -= shift;
   updateAllTransformsAndColors();
   markDirty();
-  const scope = useSelection ? ' (from selection)' : '';
-  showToast(`Recentered in ${axis.toUpperCase()}${scope} (${(-center).toFixed(4)})`);
-  return { ok: true, axis, offset: +(-center).toFixed(5) };
+  showToast(`${label} (Δ${axisKey.toUpperCase()} = ${(-shift).toFixed(3)})`);
+  return { ok: true, shift: -shift };
 }
 
-function recenterInX() { return recenterInAxis('x'); }
-function recenterInY() { return recenterInAxis('y'); }
-function recenterInZ() { return recenterInAxis('z'); }
+function recenterInX() { return recenterAxis('x', 'Recentered X'); }
+function recenterInY() { return recenterAxis('y', 'Recentered Y'); }
+function recenterInZ() { return recenterAxis('z', 'Recentered Z'); }
 
-/**
- * Axis translation helpers (moveUp / moveDown / moveLeft / moveRight / moveForward / moveBack):
- * Translates the selected nodes (or the entire mesh if no nodes are selected) by `step`
- * along the RGB world axes (+Y/-Y, -X/+X, +Z/-Z).
- */
-function getAxisStep(overrideStep) {
-  if (typeof overrideStep === 'number' && Number.isFinite(overrideStep)) return Math.abs(overrideStep);
+function getAxisMoveStep(step) {
+  if (typeof step === 'number' && Number.isFinite(step)) return Math.abs(step);
   const el = document.getElementById('axis-step');
-  const v = el ? parseFloat(el.value) : 0.10;
-  return Number.isFinite(v) && v !== 0 ? Math.abs(v) : 0.10;
+  return Math.abs(parseFloat(el ? el.value : '0.10') || 0.10);
 }
 
-function translateAxis(dx, dy, dz, label) {
-  if (doc.vertices.length === 0) return { ok: false, moved: 0 };
-  const useSelection = selectedNodes.size > 0;
-  const indices = useSelection
-    ? Array.from(selectedNodes).filter(i => i >= 0 && i < doc.vertices.length)
+function moveBy(dx, dy, dz, label) {
+  const indices = selectedNodes.size > 0
+    ? Array.from(selectedNodes)
     : Array.from({ length: doc.vertices.length }, (_, i) => i);
-
+  if (indices.length === 0) return { ok: false, error: 'empty_mesh' };
   pushUndoSnapshot();
   for (const vi of indices) {
     doc.vertices[vi].x += dx;
@@ -1157,81 +1105,189 @@ function translateAxis(dx, dy, dz, label) {
   }
   updateAllTransformsAndColors();
   markDirty();
-  const scope = useSelection ? `${indices.length} selected node${indices.length === 1 ? '' : 's'}` : 'mesh';
-  showToast(`Moved ${scope} ${label}`);
-  return { ok: true, moved: indices.length, delta: [+dx.toFixed(5), +dy.toFixed(5), +dz.toFixed(5)] };
+  showToast(`${label} (${indices.length} nodes)`);
+  return { ok: true, moved: indices.length, delta: [dx, dy, dz] };
 }
 
-function moveUp(step)      { const s = getAxisStep(step); return translateAxis(0,  s, 0, `Up (+Y ${s.toFixed(2)})`); }
-function moveDown(step)    { const s = getAxisStep(step); return translateAxis(0, -s, 0, `Down (-Y ${s.toFixed(2)})`); }
-function moveLeft(step)    { const s = getAxisStep(step); return translateAxis(-s, 0, 0, `Left (-X ${s.toFixed(2)})`); }
-function moveRight(step)   { const s = getAxisStep(step); return translateAxis( s, 0, 0, `Right (+X ${s.toFixed(2)})`); }
-function moveForward(step) { const s = getAxisStep(step); return translateAxis(0, 0,  s, `Forward (+Z ${s.toFixed(2)})`); }
-function moveBack(step)    { const s = getAxisStep(step); return translateAxis(0, 0, -s, `Back (-Z ${s.toFixed(2)})`); }
+function moveUp(step)      { return moveBy(0,  getAxisMoveStep(step), 0, 'Moved Up'); }
+function moveDown(step)    { return moveBy(0, -getAxisMoveStep(step), 0, 'Moved Down'); }
+function moveLeft(step)    { return moveBy(-getAxisMoveStep(step), 0, 0, 'Moved Left'); }
+function moveRight(step)   { return moveBy( getAxisMoveStep(step), 0, 0, 'Moved Right'); }
+function moveForward(step) { return moveBy(0, 0,  getAxisMoveStep(step), 'Moved Forward'); }
+function moveBack(step)    { return moveBy(0, 0, -getAxisMoveStep(step), 'Moved Back'); }
 
-/**
- * FlipX / FlipY / FlipZ:
- * Mirrors the selected nodes (or the entire mesh if no nodes are selected) across the
- * X=0, Y=0, or Z=0 plane, reversing winding on fully flipped polygons so outward normals
- * remain consistent.
- */
-function flipAxis(axis) {
-  if (doc.vertices.length === 0) return { ok: false, axis, flipped: 0 };
-  const flipAll = selectedNodes.size === 0 || selectedNodes.size === doc.vertices.length;
-  const indices = flipAll
+function flipAxis(axisKey, label) {
+  const wholeMesh = selectedNodes.size === 0 || selectedNodes.size === doc.vertices.length;
+  const indices = wholeMesh
     ? Array.from({ length: doc.vertices.length }, (_, i) => i)
-    : Array.from(selectedNodes).filter(i => i >= 0 && i < doc.vertices.length);
+    : Array.from(selectedNodes);
+  if (indices.length === 0) return { ok: false, error: 'empty_mesh' };
 
   pushUndoSnapshot();
-  for (const vi of indices) {
-    doc.vertices[vi][axis] = -doc.vertices[vi][axis];
+  for (const vi of indices) doc.vertices[vi][axisKey] = -doc.vertices[vi][axisKey];
+  if (wholeMesh) {
+    for (const fv of doc.faces) fv.reverse();
+  } else {
+    const idxSet = new Set(indices);
+    for (const fv of doc.faces) {
+      if (fv.every(vi => idxSet.has(vi))) fv.reverse();
+    }
+  }
+  rebuildVisuals();
+  markDirty();
+  showToast(`${label} (${indices.length} nodes)`);
+  return { ok: true, flipped: indices.length };
+}
+
+function flipX() { return flipAxis('x', 'Flipped X'); }
+function flipY() { return flipAxis('y', 'Flipped Y'); }
+function flipZ() { return flipAxis('z', 'Flipped Z'); }
+
+// --- Coplanarity, Barycenter, DeleteNodes & Coplanar Links ---
+function areNodesCoplanar(nodeIds, tol = COPLANAR_PLANE_TOL) {
+  const list = Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length);
+  if (list.length < 3) return { coplanar: false, centroid: null, normal: null };
+  const pts = list.map(i => doc.vertices[i]);
+  const centroid = new THREE.Vector3();
+  for (const p of pts) centroid.add(p);
+  centroid.divideScalar(pts.length);
+
+  // Pick 3 non-collinear points to define the plane
+  let normal = null;
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), cr = new THREE.Vector3();
+  for (let i = 0; i < pts.length && !normal; i++) {
+    for (let j = i + 1; j < pts.length && !normal; j++) {
+      e1.subVectors(pts[j], pts[i]);
+      if (e1.lengthSq() < 1e-10) continue;
+      for (let k = j + 1; k < pts.length; k++) {
+        e2.subVectors(pts[k], pts[i]);
+        cr.crossVectors(e1, e2);
+        if (cr.lengthSq() > 1e-10) {
+          normal = cr.clone().normalize();
+          break;
+        }
+      }
+    }
+  }
+  if (!normal) return { coplanar: false, centroid, normal: null };
+
+  const d = new THREE.Vector3();
+  for (const p of pts) {
+    d.subVectors(p, centroid);
+    if (Math.abs(d.dot(normal)) > tol) {
+      return { coplanar: false, centroid, normal };
+    }
+  }
+  return { coplanar: true, centroid, normal };
+}
+
+function addBaricenterVertex(nodeIds = selectedNodes, tol = COPLANAR_PLANE_TOL) {
+  const check = areNodesCoplanar(nodeIds, tol);
+  if (!check.coplanar || !check.centroid) {
+    showToast('Select 3+ coplanar nodes to add a barycenter vertex');
+    return { ok: false, error: 'not_coplanar' };
+  }
+  pushUndoSnapshot();
+  const newId = doc.vertices.length;
+  doc.vertices.push(check.centroid.clone());
+  selectedNodes.clear();
+  selectedNodes.add(newId);
+  rebuildVisuals();
+  markDirty();
+  showToast(`Added barycenter node #${newId}`);
+  return { ok: true, nodeId: newId, pos: [+check.centroid.x.toFixed(4), +check.centroid.y.toFixed(4), +check.centroid.z.toFixed(4)] };
+}
+
+function deleteNodes(nodeIds = selectedNodes) {
+  const delSet = new Set(Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length));
+  if (delSet.size === 0) {
+    showToast('Select at least 1 node to delete');
+    return { deletedNodes: 0, cappedHoles: 0 };
+  }
+  pushUndoSnapshot();
+
+  const keptFaces = [];
+  const removedFaces = [];
+  for (const fv of doc.faces) {
+    if (fv.some(vi => delSet.has(vi))) removedFaces.push(fv);
+    else keptFaces.push(fv.slice());
   }
 
-  let reversedFaces = 0;
-  if (flipAll) {
-    for (let f = 0; f < doc.faces.length; f++) {
-      doc.faces[f].reverse();
-      reversedFaces++;
-    }
-  } else {
-    for (let f = 0; f < doc.faces.length; f++) {
-      const fv = doc.faces[f];
-      if (fv.length >= 3 && fv.every(vi => selectedNodes.has(vi))) {
-        fv.reverse();
-        reversedFaces++;
+  // Cancel opposite half-edges among removed faces to find outer CCW boundary loops
+  const dirCount = new Map();
+  for (const fv of removedFaces) {
+    const k = fv.length;
+    for (let i = 0; i < k; i++) {
+      const u = fv[i], v = fv[(i + 1) % k];
+      if (delSet.has(u) || delSet.has(v)) continue;
+      const revKey = `${v}_${u}`;
+      if ((dirCount.get(revKey) || 0) > 0) {
+        dirCount.set(revKey, dirCount.get(revKey) - 1);
+      } else {
+        const key = `${u}_${v}`;
+        dirCount.set(key, (dirCount.get(key) || 0) + 1);
       }
     }
   }
 
-  updateAllTransformsAndColors();
-  markDirty();
-  const scope = flipAll ? 'mesh' : `${indices.length} selected node${indices.length === 1 ? '' : 's'}`;
-  showToast(`Flipped ${scope} across ${axis.toUpperCase()}=0`);
-  return { ok: true, axis, flipped: indices.length, reversedFaces };
-}
-
-function flipX() { return flipAxis('x'); }
-function flipY() { return flipAxis('y'); }
-function flipZ() { return flipAxis('z'); }
-
-const COPLANAR_PLANE_TOL = 1e-3;
-const COPLANAR_NORMAL_DOT = 0.9992;
-
-function computePolygonPlane(fv) {
-  const k = fv.length;
-  const centroid = new THREE.Vector3();
-  const normal = new THREE.Vector3();
-  for (let i = 0; i < k; i++) {
-    const cur = doc.vertices[fv[i]];
-    const nxt = doc.vertices[fv[(i + 1) % k]];
-    centroid.add(cur);
-    normal.x += (cur.y - nxt.y) * (cur.z + nxt.z);
-    normal.y += (cur.z - nxt.z) * (cur.x + nxt.x);
-    normal.z += (cur.x - nxt.x) * (cur.y + nxt.y);
+  const nextMap = new Map();
+  for (const [key, cnt] of dirCount.entries()) {
+    if (cnt <= 0) continue;
+    const [u, v] = key.split('_').map(Number);
+    if (!nextMap.has(u)) nextMap.set(u, []);
+    for (let c = 0; c < cnt; c++) nextMap.get(u).push(v);
   }
-  centroid.divideScalar(Math.max(1, k));
-  if (normal.lengthSq() > 1e-12) normal.normalize();
-  return { centroid, normal };
+
+  const capPolys = [];
+  for (const [startU, outs] of nextMap.entries()) {
+    while (outs.length > 0) {
+      const loop = [startU];
+      let cur = outs.pop();
+      let guard = 0;
+      while (cur !== startU && guard++ < doc.vertices.length + 4) {
+        loop.push(cur);
+        const nxtList = nextMap.get(cur);
+        if (!nxtList || nxtList.length === 0) break;
+        cur = nxtList.pop();
+      }
+      if (cur === startU && loop.length >= 3) {
+        capPolys.push(loop);
+      }
+    }
+  }
+
+  const allFaces = [...keptFaces, ...capPolys];
+
+  // Compact surviving vertices & remap faces + NamedSets
+  const usedVerts = new Set();
+  for (const fv of allFaces) for (const vi of fv) usedVerts.add(vi);
+  const oldToNew = new Map();
+  const nextVerts = [];
+  for (let i = 0; i < doc.vertices.length; i++) {
+    if (!delSet.has(i) && (usedVerts.has(i) || removedFaces.length === 0)) {
+      oldToNew.set(i, nextVerts.length);
+      nextVerts.push(doc.vertices[i]);
+    }
+  }
+
+  doc.vertices = nextVerts;
+  doc.faces = allFaces.map(fv => fv.map(vi => oldToNew.get(vi)).filter(vi => vi !== undefined)).filter(fv => fv.length >= 3);
+
+  const nextNamed = {};
+  for (const [k, arr] of Object.entries(doc.namedSets)) {
+    if (isBuiltinNamedSet(k)) continue;
+    nextNamed[k] = arr.map(vi => oldToNew.get(vi)).filter(vi => vi !== undefined);
+  }
+  doc.namedSets = nextNamed;
+
+  selectedNodes.clear();
+  hoveredNode = -1;
+  hoveredLink = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  markDirty();
+  showToast(`Deleted ${delSet.size} node(s), capped ${capPolys.length} hole(s)`);
+  return { deletedNodes: delSet.size, cappedHoles: capPolys.length };
 }
 
 function getPolygonPlanarityError(fv) {
@@ -1240,559 +1296,229 @@ function getPolygonPlanarityError(fv) {
   if (normal.lengthSq() < 1e-12) return 0;
   let maxErr = 0;
   const d = new THREE.Vector3();
-  for (let i = 0; i < fv.length; i++) {
-    d.subVectors(doc.vertices[fv[i]], centroid);
-    const dist = Math.abs(d.dot(normal));
-    if (dist > maxErr) maxErr = dist;
+  for (const vi of fv) {
+    d.subVectors(doc.vertices[vi], centroid);
+    const err = Math.abs(d.dot(normal));
+    if (err > maxErr) maxErr = err;
   }
   return maxErr;
 }
 
-function areFacesCoplanar(fvA, fvB, dotTol = COPLANAR_NORMAL_DOT, planeTol = COPLANAR_PLANE_TOL) {
-  const pA = computePolygonPlane(fvA);
-  const pB = computePolygonPlane(fvB);
-  if (pA.normal.lengthSq() < 1e-12 || pB.normal.lengthSq() < 1e-12) return false;
-  if (pA.normal.dot(pB.normal) < dotTol) return false;
-  const d = new THREE.Vector3();
-  for (let i = 0; i < fvB.length; i++) {
-    d.subVectors(doc.vertices[fvB[i]], pA.centroid);
-    if (Math.abs(d.dot(pA.normal)) > planeTol) return false;
+function coPlanarityCheck(tol = COPLANAR_PLANE_TOL) {
+  selectedNodes.clear();
+  let nonPlanarFaces = 0;
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    if (fv.length < 4) continue;
+    if (getPolygonPlanarityError(fv) > tol) {
+      nonPlanarFaces++;
+      for (const vi of fv) selectedNodes.add(vi);
+    }
   }
-  return true;
+  updateAllTransformsAndColors();
+  showToast(
+    nonPlanarFaces > 0
+      ? `Found ${nonPlanarFaces} non-planar poly(s) — selected ${selectedNodes.size} nodes`
+      : 'All polygons are planar ✓'
+  );
+  return { nonPlanarFaces, selectedNodes: selectedNodes.size };
 }
 
-function areNodesCoplanar(nodeIds = selectedNodes, planeTol = COPLANAR_PLANE_TOL) {
-  const V = doc.vertices.length;
-  const list = Array.from(new Set(Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < V)));
-  const barycenter = new THREE.Vector3();
-  if (list.length < 3) {
-    return { coplanar: false, count: list.length, barycenter, maxErr: Infinity };
-  }
-  for (const vi of list) barycenter.add(doc.vertices[vi]);
-  barycenter.divideScalar(list.length);
-
-  // Pick a well-conditioned triangle (p0, p1, p2) to define the plane
-  const p0 = doc.vertices[list[0]];
-  let p1 = p0;
-  let bestDistSq = -1;
-  for (let i = 1; i < list.length; i++) {
-    const p = doc.vertices[list[i]];
-    const dSq = p.distanceToSquared(p0);
-    if (dSq > bestDistSq) { bestDistSq = dSq; p1 = p; }
-  }
-  if (bestDistSq < 1e-12) {
-    return { coplanar: true, count: list.length, barycenter, maxErr: 0 };
+function addCoPlanarLink(nodeIds = selectedNodes) {
+  const selSet = new Set(nodeIds);
+  if (selSet.size < 2) {
+    showToast('Select 2+ non-adjacent vertices on a polygon');
+    return 0;
   }
 
-  const e1 = new THREE.Vector3().subVectors(p1, p0);
-  const e2 = new THREE.Vector3();
-  const cr = new THREE.Vector3();
-  const bestNormal = new THREE.Vector3();
-  let bestCrossSq = 0;
-  for (let i = 1; i < list.length; i++) {
-    e2.subVectors(doc.vertices[list[i]], p0);
-    cr.crossVectors(e1, e2);
-    const cSq = cr.lengthSq();
-    if (cSq > bestCrossSq) { bestCrossSq = cSq; bestNormal.copy(cr); }
-  }
-  if (bestCrossSq < 1e-12) {
-    // Collinear points always lie in a common plane
-    return { coplanar: true, count: list.length, barycenter, maxErr: 0 };
+  let addedLinks = 0;
+  const nextFaces = [];
+  let mutated = false;
+
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    const k = fv.length;
+    if (k < 4) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    const selLocal = [];
+    for (let i = 0; i < k; i++) if (selSet.has(fv[i])) selLocal.push(i);
+    if (selLocal.length < 2) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    // If 3+ selected vertices form an alternating/perimeter ring (e.g. 5 peaks on a 10-gon),
+    // cut every consecutive selected-vertex ear cleanly in one pass!
+    if (selLocal.length >= 3) {
+      const m = selLocal.length;
+      const capPoly = [];
+      let cutCount = 0;
+      for (let i = 0; i < m; i++) {
+        const a = selLocal[i];
+        const b = selLocal[(i + 1) % m];
+        capPoly.push(fv[a]);
+        const span = (b - a + k) % k;
+        if (span >= 2) {
+          const ear = [];
+          for (let s = 0; s <= span; s++) ear.push(fv[(a + s) % k]);
+          nextFaces.push(ear);
+          cutCount++;
+        }
+      }
+      if (cutCount > 0) {
+        if (capPoly.length >= 3) nextFaces.push(capPoly);
+        addedLinks += cutCount;
+        mutated = true;
+        continue;
+      }
+    }
+
+    // 2-vertex diagonal split (a -> b)
+    let splitDone = false;
+    for (let i = 0; i < selLocal.length && !splitDone; i++) {
+      for (let j = i + 1; j < selLocal.length && !splitDone; j++) {
+        const a = selLocal[i];
+        const b = selLocal[j];
+        const diff = (b - a + k) % k;
+        if (diff <= 1 || diff >= k - 1) continue;
+        const p1 = [];
+        for (let s = 0; s <= diff; s++) p1.push(fv[(a + s) % k]);
+        const p2 = [];
+        for (let s = 0; s <= k - diff; s++) p2.push(fv[(b + s) % k]);
+        if (p1.length >= 3 && p2.length >= 3) {
+          nextFaces.push(p1, p2);
+          addedLinks++;
+          mutated = true;
+          splitDone = true;
+        }
+      }
+    }
+    if (!splitDone) nextFaces.push(fv);
   }
 
-  bestNormal.normalize();
-  let maxErr = 0;
-  const d = new THREE.Vector3();
-  for (const vi of list) {
-    d.subVectors(doc.vertices[vi], barycenter);
-    const err = Math.abs(d.dot(bestNormal));
-    if (err > maxErr) maxErr = err;
-  }
-  return { coplanar: maxErr <= planeTol, count: list.length, barycenter, maxErr };
-}
-
-/**
- * AddBaricenterVertex(on selected coplanar set):
- * Adds a detached vertex at the barycenter of 3+ selected coplanar nodes and selects it.
- */
-function addBaricenterVertex(nodeIds = selectedNodes, planeTol = COPLANAR_PLANE_TOL) {
-  const check = areNodesCoplanar(nodeIds, planeTol);
-  if (check.count < 3) {
-    showToast('Select at least 3 coplanar nodes for AddBaricenterVertex()');
-    return { ok: false, error: 'need_at_least_3_nodes' };
-  }
-  if (!check.coplanar) {
-    showToast(`Selected nodes are not coplanar (max err ${check.maxErr.toFixed(4)})`);
-    return { ok: false, error: 'not_coplanar', maxErr: +check.maxErr.toFixed(5) };
+  if (!mutated) {
+    showToast('No valid diagonal link could be added between selected nodes');
+    return 0;
   }
 
   pushUndoSnapshot();
-  const newId = doc.vertices.length;
-  doc.vertices.push(check.barycenter.clone());
-
-  selectedNodes.clear();
-  selectedNodes.add(newId);
-  hoveredNode = -1;
-  hoveredLink = -1;
-  hoveredFace = -1;
+  doc.faces = nextFaces;
   rebuildVisuals();
   markDirty();
-
-  const p = check.barycenter;
-  showToast(`Added detached vertex #${newId} at barycenter of ${check.count} coplanar nodes`);
-  return {
-    ok: true,
-    nodeId: newId,
-    fromCount: check.count,
-    pos: [+p.x.toFixed(5), +p.y.toFixed(5), +p.z.toFixed(5)]
-  };
+  showToast(`Added ${addedLinks} link${addedLinks === 1 ? '' : 's'}`);
+  return addedLinks;
 }
 
 function tryMergeFacesAcrossEdge(fvA, fvB, u, v) {
   const kA = fvA.length, kB = fvB.length;
-  let iA = -1, revA = false;
+  let iA = -1, iB = -1;
   for (let i = 0; i < kA; i++) {
-    const a0 = fvA[i], a1 = fvA[(i + 1) % kA];
-    if (a0 === u && a1 === v) { iA = i; revA = false; break; }
-    if (a0 === v && a1 === u) { iA = i; revA = true; break; }
+    if (fvA[i] === u && fvA[(i + 1) % kA] === v) { iA = i; break; }
   }
-  if (iA === -1) return null;
-  const dirU = revA ? v : u;
-  const dirV = revA ? u : v;
-
-  // In consistently wound manifold meshes, fB traverses the shared edge in opposite direction (dirV -> dirU)
-  let iB = -1;
-  for (let j = 0; j < kB; j++) {
-    if (fvB[j] === dirV && fvB[(j + 1) % kB] === dirU) { iB = j; break; }
+  for (let i = 0; i < kB; i++) {
+    if (fvB[i] === v && fvB[(i + 1) % kB] === u) { iB = i; break; }
   }
-  if (iB === -1) return null;
+  if (iA === -1 || iB === -1) return null;
 
   const merged = [];
-  for (let step = 1; step <= kA; step++) {
-    merged.push(fvA[(iA + step) % kA]);
-  }
-  for (let step = 2; step < kB; step++) {
-    merged.push(fvB[(iB + step) % kB]);
-  }
-
-  // Reject if faces shared additional vertices (would create a pinch/hole)
-  if (merged.length < 3 || new Set(merged).size !== merged.length) return null;
+  for (let s = 1; s < kA; s++) merged.push(fvA[(iA + s) % kA]);
+  for (let s = 1; s < kB; s++) merged.push(fvB[(iB + s) % kB]);
+  // Guard against pinch / duplicate vertices
+  if (new Set(merged).size !== merged.length || merged.length < 3) return null;
   return merged;
 }
 
-function splitPolygonAtIndices(fv, idxA, idxB) {
-  const k = fv.length;
-  const i0 = Math.min(idxA, idxB);
-  const i1 = Math.max(idxA, idxB);
-  const poly1 = [];
-  for (let i = i0; i <= i1; i++) poly1.push(fv[i]);
-  const poly2 = [];
-  for (let i = i1; i < k; i++) poly2.push(fv[i]);
-  for (let i = 0; i <= i0; i++) poly2.push(fv[i]);
-  return [poly1, poly2];
-}
-
-function hasExistingEdge(u, v) {
-  return Boolean(doc.vertAdj[u] && doc.vertAdj[u].has(v));
-}
-
-function findBestSplitDiagonal(fv, allowedSet = null) {
-  const k = fv.length;
-  if (k < 4) return null;
-  let best = null;
-
-  for (let i = 0; i < k; i++) {
-    const u = fv[i];
-    if (allowedSet && !allowedSet.has(u)) continue;
-    for (let j = i + 2; j < k; j++) {
-      if (i === 0 && j === k - 1) continue; // adjacent wrap-around edge
-      const v = fv[j];
-      if (allowedSet && !allowedSet.has(v)) continue;
-      if (hasExistingEdge(u, v)) continue;
-
-      const [p1, p2] = splitPolygonAtIndices(fv, i, j);
-      const err = Math.max(getPolygonPlanarityError(p1), getPolygonPlanarityError(p2));
-      const len = doc.vertices[u].distanceTo(doc.vertices[v]);
-
-      if (!best || err < best.err - 1e-6 || (Math.abs(err - best.err) <= 1e-6 && len < best.len)) {
-        best = { i, j, u, v, p1, p2, err, len };
-      }
-    }
-  }
-  return best;
-}
-
-function collectNonPlanarSplitVertices(fv, planeTol, outSet) {
-  if (fv.length <= 3) return;
-  if (getPolygonPlanarityError(fv) <= planeTol) return;
-  const best = findBestSplitDiagonal(fv, null);
-  if (!best) return;
-  outSet.add(best.u);
-  outSet.add(best.v);
-  collectNonPlanarSplitVertices(best.p1, planeTol, outSet);
-  collectNonPlanarSplitVertices(best.p2, planeTol, outSet);
-}
-
-/**
- * DeleteCoPlanarLinks(on selected VertexesWithACoplanarLink):
- * Removes edges whose endpoints are both selected and whose 2 incident faces are coplanar,
- * merging those two faces into a single polygon.
- */
 function deleteCoPlanarLinks(nodeIds = selectedNodes) {
   const selSet = new Set(nodeIds);
   if (selSet.size < 2) {
-    showToast('Select at least 2 vertices connected by a coplanar link');
+    showToast('Select 2+ nodes connected by a coplanar link');
     return 0;
   }
 
-  let deletedCount = 0;
-  let snapshotTaken = false;
+  let deleted = 0;
+  let facesWork = doc.faces.map(fv => fv.slice());
+  let changed = true;
 
-  while (true) {
-    // Map undirected edges to their incident face indices
-    const edgeToFaces = new Map();
-    for (let f = 0; f < doc.faces.length; f++) {
-      const fv = doc.faces[f];
-      const k = fv.length;
-      for (let i = 0; i < k; i++) {
-        const u = fv[i], v = fv[(i + 1) % k];
-        const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-        let list = edgeToFaces.get(key);
-        if (!list) { list = { u, v, faces: [] }; edgeToFaces.set(key, list); }
-        list.faces.push(f);
+  while (changed) {
+    changed = false;
+    // Build directed half-edge -> face index map
+    const heMap = new Map();
+    for (let f = 0; f < facesWork.length; f++) {
+      const fv = facesWork[f];
+      for (let i = 0; i < fv.length; i++) {
+        heMap.set(`${fv[i]}_${fv[(i + 1) % fv.length]}`, f);
       }
     }
 
-    let mergedOne = false;
-    for (const entry of edgeToFaces.values()) {
-      if (entry.faces.length !== 2) continue;
-      if (!selSet.has(entry.u) || !selSet.has(entry.v)) continue;
-      const [fA, fB] = entry.faces;
-      if (fA === fB) continue;
-      if (!areFacesCoplanar(doc.faces[fA], doc.faces[fB])) continue;
+    for (let f = 0; f < facesWork.length; f++) {
+      const fvA = facesWork[f];
+      const nA = computePolygonPlane(fvA).normal;
+      let mergedThis = false;
+      for (let i = 0; i < fvA.length; i++) {
+        const u = fvA[i], v = fvA[(i + 1) % fvA.length];
+        if (!selSet.has(u) || !selSet.has(v)) continue;
+        const other = heMap.get(`${v}_${u}`);
+        if (other === undefined || other === f) continue;
+        const fvB = facesWork[other];
+        const nB = computePolygonPlane(fvB).normal;
+        if (nA.dot(nB) < COPLANAR_NORMAL_DOT) continue;
 
-      const merged = tryMergeFacesAcrossEdge(doc.faces[fA], doc.faces[fB], entry.u, entry.v);
-      if (!merged) continue;
+        const merged = tryMergeFacesAcrossEdge(fvA, fvB, u, v);
+        if (!merged) continue;
 
-      if (!snapshotTaken) {
-        pushUndoSnapshot();
-        snapshotTaken = true;
-      }
-      const hi = Math.max(fA, fB);
-      const lo = Math.min(fA, fB);
-      doc.faces[lo] = merged;
-      doc.faces.splice(hi, 1);
-      deletedCount++;
-      mergedOne = true;
-      break;
-    }
-
-    if (!mergedOne) break;
-  }
-
-  if (deletedCount > 0) {
-    rebuildVisuals();
-    markDirty();
-    showToast(`Deleted ${deletedCount} coplanar link${deletedCount === 1 ? '' : 's'}`);
-  } else {
-    showToast('No deletable coplanar links found among selected vertices');
-  }
-  return deletedCount;
-}
-
-/**
- * AddCoPlanarLink(on selected CoPlanarVertexes):
- * Splits polygons that contain non-adjacent selected vertices by inserting diagonal link(s):
- *  - If selected vertices form an inscribed loop/chord with unselected vertices between them
- *    (e.g. 5 peaks around a 10-gon star hole, or 2 opposite corners of a quad), connects
- *    consecutive selected vertices around the polygon perimeter without over-triangulating
- *    the resulting flat central polygon.
- *  - If all vertices of a non-planar polygon are selected (e.g. from CoPlanarityCheck()),
- *    falls back to the best planarity-restoring diagonal.
- */
-function addCoPlanarLink(nodeIds = selectedNodes) {
-  const selSet = new Set(nodeIds);
-  if (selSet.size < 2) {
-    showToast('Select at least 2 non-adjacent vertices on a polygon');
-    return 0;
-  }
-
-  let addedCount = 0;
-  let snapshotTaken = false;
-  let guard = 0;
-
-  while (guard++ < 256) {
-    let splitOne = false;
-
-    for (let f = 0; f < doc.faces.length; f++) {
-      const fv = doc.faces[f];
-      const k = fv.length;
-      if (k < 4) continue;
-
-      const selIdx = [];
-      for (let i = 0; i < k; i++) {
-        if (selSet.has(fv[i])) selIdx.push(i);
-      }
-      if (selIdx.length < 2) continue;
-
-      let splitChoice = null;
-
-      // 1) Perimeter ear-cut between consecutive selected vertices that have unselected vertex(es) between them
-      let bestEarSpan = Infinity;
-      let bestEarLen = Infinity;
-      for (let s = 0; s < selIdx.length; s++) {
-        const idxA = selIdx[s];
-        const idxB = selIdx[(s + 1) % selIdx.length];
-        const span = (idxB - idxA + k) % k;
-        if (span <= 1 || span >= k - 1) continue; // already adjacent edge along polygon
-        const u = fv[idxA];
-        const v = fv[idxB];
-        if (hasExistingEdge(u, v)) continue;
-
-        const len = doc.vertices[u].distanceTo(doc.vertices[v]);
-        if (span < bestEarSpan || (span === bestEarSpan && len < bestEarLen)) {
-          bestEarSpan = span;
-          bestEarLen = len;
-          const [p1, p2] = splitPolygonAtIndices(fv, idxA, idxB);
-          splitChoice = { u, v, p1, p2 };
-        }
-      }
-
-      // 2) Fallback: if all vertices of a non-planar polygon are selected, pick best planarity-restoring diagonal
-      if (!splitChoice && getPolygonPlanarityError(fv) > COPLANAR_PLANE_TOL) {
-        const best = findBestSplitDiagonal(fv, selSet);
-        if (best) splitChoice = best;
-      }
-
-      if (!splitChoice) continue;
-
-      if (!snapshotTaken) {
-        pushUndoSnapshot();
-        snapshotTaken = true;
-      }
-      doc.faces.splice(f, 1, splitChoice.p1, splitChoice.p2);
-      if (doc.vertAdj[splitChoice.u]) doc.vertAdj[splitChoice.u].add(splitChoice.v);
-      if (doc.vertAdj[splitChoice.v]) doc.vertAdj[splitChoice.v].add(splitChoice.u);
-      addedCount++;
-      splitOne = true;
-      break;
-    }
-
-    if (!splitOne) break;
-  }
-
-  if (addedCount > 0) {
-    rebuildVisuals();
-    markDirty();
-    showToast(`Added ${addedCount} coplanar link${addedCount === 1 ? '' : 's'}`);
-  } else {
-    showToast('No valid coplanar diagonal found among selected vertices');
-  }
-  return addedCount;
-}
-
-/**
- * CoPlanarityCheck():
- * Inspects all polygons with 4+ vertices and selects all vertices that need a link
- * between them to restore coplanarity.
- */
-function coPlanarityCheck(planeTol = COPLANAR_PLANE_TOL) {
-  const flaggedVerts = new Set();
-  let nonPlanarFaces = 0;
-
-  for (let f = 0; f < doc.faces.length; f++) {
-    const fv = doc.faces[f];
-    if (fv.length < 4) continue;
-    if (getPolygonPlanarityError(fv) > planeTol) {
-      nonPlanarFaces++;
-      collectNonPlanarSplitVertices(fv, planeTol, flaggedVerts);
-    }
-  }
-
-  selectedNodes.clear();
-  for (const vi of flaggedVerts) selectedNodes.add(vi);
-  updateAllTransformsAndColors();
-
-  if (nonPlanarFaces === 0) {
-    showToast('CoPlanarityCheck: all polygons are coplanar ✓');
-  } else {
-    showToast(`CoPlanarityCheck: ${nonPlanarFaces} non-planar poly${nonPlanarFaces === 1 ? '' : 's'} → selected ${flaggedVerts.size} nodes`);
-  }
-  return { nonPlanarFaces, selectedNodes: Array.from(flaggedVerts).sort((a, b) => a - b) };
-}
-
-/**
- * DeleteNodes(on selected nodes):
- * Removes the selected vertices and their incident faces, extracts the exact CCW
- * boundary loop(s) of each resulting hole, and caps each loop with a single polygon
- * (the minimum possible polygon count while preserving watertightness).
- */
-function deleteNodes(nodeIds = selectedNodes) {
-  const V = doc.vertices.length;
-  const delSet = new Set(Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < V));
-  if (delSet.size === 0) {
-    showToast('Select at least one node to delete');
-    return { deletedNodes: 0, removedFaces: 0, addedFaces: 0 };
-  }
-  if (V - delSet.size < 3) {
-    showToast('Cannot delete: mesh needs at least 3 remaining nodes');
-    return { deletedNodes: 0, removedFaces: 0, addedFaces: 0 };
-  }
-
-  const survivingFaces = [];
-  const removedFaces = [];
-  for (let f = 0; f < doc.faces.length; f++) {
-    const fv = doc.faces[f];
-    if (fv.some(v => delSet.has(v))) removedFaces.push(fv);
-    else survivingFaces.push(fv.slice());
-  }
-
-  if (removedFaces.length === 0) {
-    showToast('Selected nodes are not attached to any polygons');
-    return { deletedNodes: 0, removedFaces: 0, addedFaces: 0 };
-  }
-
-  // Collect directed half-edges from removed faces; cancel opposite interior pairs
-  const directed = new Set();
-  for (const fv of removedFaces) {
-    const k = fv.length;
-    for (let i = 0; i < k; i++) {
-      const u = fv[i];
-      const v = fv[(i + 1) % k];
-      const revKey = `${v}_${u}`;
-      if (directed.has(revKey)) {
-        directed.delete(revKey);
-      } else {
-        directed.add(`${u}_${v}`);
-      }
-    }
-  }
-
-  // Build adjacency for remaining outer boundary edges (excluding any deleted endpoint)
-  const outEdges = new Map(); // u -> number[]
-  const edgePool = new Set();
-  for (const key of directed) {
-    const [uStr, vStr] = key.split('_');
-    const u = Number(uStr), v = Number(vStr);
-    if (delSet.has(u) || delSet.has(v) || u === v) continue;
-    edgePool.add(key);
-    if (!outEdges.has(u)) outEdges.set(u, []);
-    outEdges.get(u).push(v);
-  }
-
-  // Trace minimal simple boundary cycles (1 polygon per hole loop)
-  const capPolys = [];
-  const usedEdges = new Set();
-
-  for (const startKey of edgePool) {
-    if (usedEdges.has(startKey)) continue;
-    const [sU, sV] = startKey.split('_').map(Number);
-    usedEdges.add(startKey);
-
-    const path = [sU, sV];
-    const indexInPath = new Map([[sU, 0], [sV, 1]]);
-    let cur = sV;
-    let guard = 0;
-
-    while (guard++ <= edgePool.size + 2) {
-      const nexts = outEdges.get(cur) || [];
-      let picked = -1;
-      // Prefer closing back to sU if available
-      for (const nxt of nexts) {
-        if (nxt === sU && !usedEdges.has(`${cur}_${nxt}`)) {
-          picked = nxt;
-          break;
-        }
-      }
-      if (picked === -1) {
-        for (const nxt of nexts) {
-          if (!usedEdges.has(`${cur}_${nxt}`)) {
-            picked = nxt;
-            break;
-          }
-        }
-      }
-      if (picked === -1) break;
-
-      usedEdges.add(`${cur}_${picked}`);
-      if (picked === sU) {
-        if (path.length >= 3) capPolys.push(path);
+        const hi = Math.max(f, other);
+        const lo = Math.min(f, other);
+        facesWork.splice(hi, 1);
+        facesWork.splice(lo, 1, merged);
+        deleted++;
+        changed = true;
+        mergedThis = true;
         break;
       }
-      if (indexInPath.has(picked)) {
-        // Pinch vertex: extract the closed sub-loop cleanly and continue
-        const cutIdx = indexInPath.get(picked);
-        const subLoop = path.slice(cutIdx);
-        if (subLoop.length >= 3) capPolys.push(subLoop);
-        path.length = cutIdx + 1;
-        indexInPath.clear();
-        for (let i = 0; i < path.length; i++) indexInPath.set(path[i], i);
-        cur = picked;
-      } else {
-        indexInPath.set(picked, path.length);
-        path.push(picked);
-        cur = picked;
-      }
+      if (mergedThis) break;
     }
   }
 
-  const nextFacesRaw = survivingFaces.concat(capPolys);
-  if (nextFacesRaw.length === 0) {
-    showToast('Cannot delete: would leave 0 polygons');
-    return { deletedNodes: 0, removedFaces: 0, addedFaces: 0 };
+  if (deleted === 0) {
+    showToast('No coplanar links found between selected nodes');
+    return 0;
   }
 
   pushUndoSnapshot();
-
-  // Compact vertex list (drop deleted & any orphaned vertices) and remap indices
-  const usedVerts = new Set();
-  for (const fv of nextFacesRaw) {
-    for (const vi of fv) usedVerts.add(vi);
-  }
-  const oldToNew = new Map();
-  const newVertices = [];
-  for (let i = 0; i < V; i++) {
-    if (!delSet.has(i) && usedVerts.has(i)) {
-      oldToNew.set(i, newVertices.length);
-      newVertices.push(doc.vertices[i]);
-    }
-  }
-
-  doc.vertices = newVertices;
-  doc.faces = nextFacesRaw.map(fv => fv.map(vi => oldToNew.get(vi)));
-
-  // Remap NamedSets so surviving node references stay accurate
-  for (const [name, list] of Object.entries(doc.namedSets)) {
-    doc.namedSets[name] = list
-      .filter(vi => oldToNew.has(vi))
-      .map(vi => oldToNew.get(vi))
-      .sort((a, b) => a - b);
-  }
-
-  selectedNodes.clear();
-  hoveredNode = -1;
-  hoveredLink = -1;
-  hoveredFace = -1;
+  doc.faces = facesWork;
   rebuildVisuals();
-  renderNamedSetsUI();
   markDirty();
-
-  const deletedCount = V - newVertices.length;
-  showToast(`Deleted ${deletedCount} node${deletedCount === 1 ? '' : 's'} (${removedFaces.length} → ${capPolys.length} poly${capPolys.length === 1 ? '' : 's'})`);
-  return { deletedNodes: deletedCount, removedFaces: removedFaces.length, addedFaces: capPolys.length };
+  showToast(`Deleted ${deleted} coplanar link${deleted === 1 ? '' : 's'}`);
+  return deleted;
 }
 
 /**
- * SplitLink(on selected links):
- * Splits every edge whose two endpoints are both selected by inserting a midpoint node
- * into all incident polygons (preserving CCW winding & watertightness), then selects
- * the newly created midpoint node(s).
+ * SplitLink(parts = 2, nodeIds = selectedNodes):
+ * Splits every edge whose two endpoints are both selected into `parts` equal segments
+ * (inserting `parts - 1` evenly spaced nodes into all incident polygons while preserving
+ * CCW winding & watertightness), then selects the newly created nodes.
  */
-function splitLink(nodeIds = selectedNodes) {
+function splitLink(partsOrNodes = 2, maybeNodeIds = selectedNodes) {
+  let parts = 2;
+  let nodeIds = selectedNodes;
+  if (partsOrNodes instanceof Set || Array.isArray(partsOrNodes)) {
+    nodeIds = partsOrNodes;
+    parts = parseInt(maybeNodeIds, 10) || 2;
+  } else {
+    parts = parseInt(partsOrNodes, 10) || 2;
+    if (maybeNodeIds instanceof Set || Array.isArray(maybeNodeIds)) {
+      nodeIds = maybeNodeIds;
+    }
+  }
+  parts = Math.max(2, Math.min(64, parts));
+
   const selSet = new Set(nodeIds);
   if (selSet.size < 2) {
     showToast('Select a link (or 2 connected nodes) to split');
-    return { splitLinks: 0, newNodes: [] };
+    return { splitLinks: 0, parts, newNodes: [] };
   }
 
   const targetEdges = [];
@@ -1805,37 +1531,52 @@ function splitLink(nodeIds = selectedNodes) {
 
   if (targetEdges.length === 0) {
     showToast('No links found between selected nodes');
-    return { splitLinks: 0, newNodes: [] };
+    return { splitLinks: 0, parts, newNodes: [] };
   }
 
   pushUndoSnapshot();
 
-  const edgeMidMap = new Map();
+  // Store newly created interior vertices ordered from canonical min(u,v) -> max(u,v)
+  const edgeMidsMap = new Map();
   const newNodeIds = [];
   for (const [u, v] of targetEdges) {
-    const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-    if (edgeMidMap.has(key)) continue;
-    const mid = new THREE.Vector3().addVectors(doc.vertices[u], doc.vertices[v]).multiplyScalar(0.5);
-    const midId = doc.vertices.length;
-    doc.vertices.push(mid);
-    edgeMidMap.set(key, midId);
-    newNodeIds.push(midId);
+    const a = Math.min(u, v);
+    const b = Math.max(u, v);
+    const key = `${a}_${b}`;
+    if (edgeMidsMap.has(key)) continue;
+
+    const pA = doc.vertices[a];
+    const pB = doc.vertices[b];
+    const mids = [];
+    for (let s = 1; s < parts; s++) {
+      const t = s / parts;
+      const pt = new THREE.Vector3().lerpVectors(pA, pB, t);
+      const nid = doc.vertices.length;
+      doc.vertices.push(pt);
+      mids.push(nid);
+      newNodeIds.push(nid);
+    }
+    edgeMidsMap.set(key, mids);
   }
 
-  // Insert each midpoint node into every incident polygon along the split edge
+  // Insert each edge's new vertices into every incident polygon in the exact traversal direction
   for (let f = 0; f < doc.faces.length; f++) {
     const fv = doc.faces[f];
     const k = fv.length;
     let changed = false;
     const nextFv = [];
     for (let i = 0; i < k; i++) {
-      const a = fv[i];
-      const b = fv[(i + 1) % k];
-      nextFv.push(a);
-      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-      const midId = edgeMidMap.get(key);
-      if (midId !== undefined) {
-        nextFv.push(midId);
+      const curr = fv[i];
+      const next = fv[(i + 1) % k];
+      nextFv.push(curr);
+      const key = curr < next ? `${curr}_${next}` : `${next}_${curr}`;
+      const mids = edgeMidsMap.get(key);
+      if (mids) {
+        if (curr < next) {
+          for (let j = 0; j < mids.length; j++) nextFv.push(mids[j]);
+        } else {
+          for (let j = mids.length - 1; j >= 0; j--) nextFv.push(mids[j]);
+        }
         changed = true;
       }
     }
@@ -1850,8 +1591,565 @@ function splitLink(nodeIds = selectedNodes) {
   rebuildVisuals();
   markDirty();
 
-  showToast(`Split ${newNodeIds.length} link${newNodeIds.length === 1 ? '' : 's'} (+${newNodeIds.length} node${newNodeIds.length === 1 ? '' : 's'})`);
-  return { splitLinks: newNodeIds.length, newNodes: newNodeIds };
+  showToast(`Split ${targetEdges.length} link${targetEdges.length === 1 ? '' : 's'} into ${parts} (+${newNodeIds.length} nodes)`);
+  return { splitLinks: targetEdges.length, parts, newNodes: newNodeIds };
+}
+
+// --- 2D Projection & Ear-Clipping Triangulation Helpers ---
+function buildFacet2DBasis(fv) {
+  const { centroid, normal } = computePolygonPlane(fv);
+  if (normal.lengthSq() < 1e-12) return null;
+  const ref = Math.abs(normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const tangentX = new THREE.Vector3().crossVectors(ref, normal).normalize();
+  const tangentY = new THREE.Vector3().crossVectors(normal, tangentX).normalize();
+  const project = (v3) => {
+    const d = new THREE.Vector3().subVectors(v3, centroid);
+    return [d.dot(tangentX), d.dot(tangentY)];
+  };
+  return { centroid, normal, tangentX, tangentY, project };
+}
+
+function cross2D(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function pointInTri2D(p, a, b, c, eps = 1e-7) {
+  const c1 = cross2D(a, b, p);
+  const c2 = cross2D(b, c, p);
+  const c3 = cross2D(c, a, p);
+  return c1 >= -eps && c2 >= -eps && c3 >= -eps;
+}
+
+function pointInPoly2D(p, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const intersect = ((yi > p[1]) !== (yj > p[1])) &&
+      (p[0] < ((xj - xi) * (p[1] - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function isStarShapedAround2D(p, poly, eps = 1e-6) {
+  for (let i = 0; i < poly.length; i++) {
+    if (cross2D(poly[i], poly[(i + 1) % poly.length], p) <= eps) return false;
+  }
+  return true;
+}
+
+function earClipFacet(fv, basis) {
+  const k = fv.length;
+  if (k <= 3) return [fv.slice()];
+
+  const poly2D = fv.map(vi => basis.project(doc.vertices[vi]));
+  let signedArea = 0;
+  for (let i = 0; i < k; i++) {
+    const a = poly2D[i], b = poly2D[(i + 1) % k];
+    signedArea += a[0] * b[1] - b[0] * a[1];
+  }
+  const orient = signedArea >= 0 ? 1 : -1;
+
+  const rem = fv.map((vi, idx) => ({ vi, p: poly2D[idx] }));
+  const tris = [];
+  let guard = 0;
+
+  while (rem.length > 3 && guard++ < k * k + 16) {
+    let earFound = false;
+    const m = rem.length;
+    for (let i = 0; i < m; i++) {
+      const prev = rem[(i + m - 1) % m];
+      const curr = rem[i];
+      const next = rem[(i + 1) % m];
+
+      if (orient * cross2D(prev.p, curr.p, next.p) <= 1e-7) continue;
+
+      let containsOther = false;
+      for (let j = 0; j < m; j++) {
+        if (j === i || j === (i + m - 1) % m || j === (i + 1) % m) continue;
+        const pTest = rem[j].p;
+        const ok = orient > 0
+          ? pointInTri2D(pTest, prev.p, curr.p, next.p, 1e-7)
+          : pointInTri2D(pTest, prev.p, next.p, curr.p, 1e-7);
+        if (ok) { containsOther = true; break; }
+      }
+      if (containsOther) continue;
+
+      tris.push([prev.vi, curr.vi, next.vi]);
+      rem.splice(i, 1);
+      earFound = true;
+      break;
+    }
+
+    if (!earFound) {
+      // Degenerate/collinear fallback: fan from remaining vertex 0
+      for (let i = 1; i < rem.length - 1; i++) {
+        tris.push([rem[0].vi, rem[i].vi, rem[i + 1].vi]);
+      }
+      rem.length = 0;
+      break;
+    }
+  }
+  if (rem.length === 3) {
+    tris.push([rem[0].vi, rem[1].vi, rem[2].vi]);
+  }
+  return tris;
+}
+
+/**
+ * SplitFacetToTriangles(nodeIds = selectedNodes):
+ * Splits every fully selected polygonal facet into triangles using the vertices available:
+ *   - Uses the facet's own perimeter vertices (including any vertices inserted by SplitLink),
+ *   - Plus any selected interior coplanar vertices (e.g. from AddBaricenterVertex()).
+ */
+function splitFacetToTriangles(nodeIds = selectedNodes) {
+  const selSet = new Set(nodeIds);
+  const fullFaces = [];
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    if (fv.length >= 3 && fv.every(vi => selSet.has(vi))) {
+      fullFaces.push(f);
+    }
+  }
+  if (fullFaces.length === 0) {
+    showToast('Select all vertices of a polygonal facet to split into triangles');
+    return { ok: false, splitFacets: 0, trianglesCreated: 0 };
+  }
+
+  const fullFaceSet = new Set(fullFaces);
+  const nextFaces = [];
+  let splitFacets = 0;
+  let trianglesCreated = 0;
+  const tmpD = new THREE.Vector3();
+
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    if (!fullFaceSet.has(f)) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    const basis = buildFacet2DBasis(fv);
+    if (!basis) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    const fvSet = new Set(fv);
+    const poly2D = fv.map(vi => basis.project(doc.vertices[vi]));
+
+    // Find any selected vertices not on fv that lie coplanar & strictly inside fv
+    const interiorVerts = [];
+    for (const vi of selSet) {
+      if (fvSet.has(vi) || vi < 0 || vi >= doc.vertices.length) continue;
+      tmpD.subVectors(doc.vertices[vi], basis.centroid);
+      if (Math.abs(tmpD.dot(basis.normal)) > COPLANAR_PLANE_TOL) continue;
+      const p2 = basis.project(doc.vertices[vi]);
+      if (pointInPoly2D(p2, poly2D)) {
+        interiorVerts.push({ vi, p: p2 });
+      }
+    }
+
+    if (fv.length < 4 && interiorVerts.length === 0) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    let tris = [];
+    if (interiorVerts.length === 1 && isStarShapedAround2D(interiorVerts[0].p, poly2D)) {
+      // Clean symmetric star fan from the single interior vertex (e.g. barycenter)
+      const cId = interiorVerts[0].vi;
+      for (let i = 0; i < fv.length; i++) {
+        tris.push([cId, fv[i], fv[(i + 1) % fv.length]]);
+      }
+    } else {
+      tris = earClipFacet(fv, basis);
+      // Incrementally insert any interior vertices into their containing triangles
+      for (const iv of interiorVerts) {
+        for (let t = 0; t < tris.length; t++) {
+          const [a, b, c] = tris[t];
+          const pA = basis.project(doc.vertices[a]);
+          const pB = basis.project(doc.vertices[b]);
+          const pC = basis.project(doc.vertices[c]);
+          const area = cross2D(pA, pB, pC);
+          const inside = area >= 0
+            ? pointInTri2D(iv.p, pA, pB, pC, 1e-6)
+            : pointInTri2D(iv.p, pA, pC, pB, 1e-6);
+          if (!inside) continue;
+
+          const subTris = [];
+          if (Math.abs(cross2D(pA, pB, iv.p)) > 1e-6) subTris.push([a, b, iv.vi]);
+          if (Math.abs(cross2D(pB, pC, iv.p)) > 1e-6) subTris.push([b, c, iv.vi]);
+          if (Math.abs(cross2D(pC, pA, iv.p)) > 1e-6) subTris.push([c, a, iv.vi]);
+          if (subTris.length >= 2) {
+            tris.splice(t, 1, ...subTris);
+          }
+          break;
+        }
+      }
+    }
+
+    if (tris.length > 0) {
+      for (const tri of tris) nextFaces.push(tri);
+      splitFacets++;
+      trianglesCreated += tris.length;
+    } else {
+      nextFaces.push(fv);
+    }
+  }
+
+  if (splitFacets === 0) {
+    showToast('Selected facet is already a triangle (select a 4+-gon or include an interior vertex)');
+    return { ok: false, splitFacets: 0, trianglesCreated: 0 };
+  }
+
+  pushUndoSnapshot();
+  doc.faces = nextFaces;
+  hoveredNode = -1;
+  hoveredLink = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  markDirty();
+
+  showToast(`Split ${splitFacets} facet${splitFacets === 1 ? '' : 's'} into ${trianglesCreated} triangles`);
+  return { ok: true, splitFacets, trianglesCreated };
+}
+
+// --- Balanced Interior Netting: Constrained Delaunay + Laplacian Relaxation ---
+function distPointToSeg2D(p, a, b) {
+  const vx = b[0] - a[0], vy = b[1] - a[1];
+  const wx = p[0] - a[0], wy = p[1] - a[1];
+  const lenSq = vx * vx + vy * vy;
+  let t = lenSq > 1e-12 ? (wx * vx + wy * vy) / lenSq : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p[0] - (a[0] + t * vx), p[1] - (a[1] + t * vy));
+}
+
+function minDistToPolyBoundary2D(p, poly2D) {
+  let minD = Infinity;
+  const k = poly2D.length;
+  for (let i = 0; i < k; i++) {
+    const d = distPointToSeg2D(p, poly2D[i], poly2D[(i + 1) % k]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+function inCircle2D(a, b, c, d) {
+  const ax = a[0] - d[0], ay = a[1] - d[1];
+  const bx = b[0] - d[0], by = b[1] - d[1];
+  const cx = c[0] - d[0], cy = c[1] - d[1];
+  return (
+    (ax * ax + ay * ay) * (bx * cy - cx * by) -
+    (bx * bx + by * by) * (ax * cy - cx * ay) +
+    (cx * cx + cy * cy) * (ax * by - bx * ay)
+  );
+}
+
+function lawsonDelaunayFlip(tris, pts2D, boundaryEdgeKeys) {
+  const maxPasses = Math.max(4, tris.length * 4);
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let flipped = false;
+    // Build directed half-edge -> { triIdx, oppLocalIdx }
+    const heMap = new Map();
+    for (let t = 0; t < tris.length; t++) {
+      const tri = tris[t];
+      for (let i = 0; i < 3; i++) {
+        const u = tri[i], v = tri[(i + 1) % 3], opp = tri[(i + 2) % 3];
+        heMap.set(`${u}_${v}`, { t, u, v, opp });
+      }
+    }
+
+    for (let t = 0; t < tris.length; t++) {
+      const tri = tris[t];
+      let didFlip = false;
+      for (let i = 0; i < 3; i++) {
+        const u = tri[i], v = tri[(i + 1) % 3], c = tri[(i + 2) % 3];
+        const edgeKey = u < v ? `${u}_${v}` : `${v}_${u}`;
+        if (boundaryEdgeKeys.has(edgeKey)) continue;
+
+        const twin = heMap.get(`${v}_${u}`);
+        if (!twin || twin.t <= t) continue;
+        const d = twin.opp;
+        if (d === c) continue;
+
+        const pU = pts2D[u], pV = pts2D[v], pC = pts2D[c], pD = pts2D[d];
+        // Ensure quad (u, d, v, c) is strictly convex
+        if (cross2D(pC, pU, pD) <= 1e-9 || cross2D(pD, pV, pC) <= 1e-9) continue;
+        // Delaunay empty-circumcircle test
+        if (inCircle2D(pU, pV, pC, pD) > 1e-8) {
+          tris[t] = [u, d, c];
+          tris[twin.t] = [v, c, d];
+          flipped = true;
+          didFlip = true;
+          break;
+        }
+      }
+      if (didFlip) break;
+    }
+    if (!flipped) break;
+  }
+}
+
+function pairTrianglesToQuads(tris, pts2D, boundaryEdgeKeys) {
+  // Score every shared interior edge by how close the merged quad's angles are to 90 deg
+  const heMap = new Map();
+  for (let t = 0; t < tris.length; t++) {
+    const tri = tris[t];
+    for (let i = 0; i < 3; i++) {
+      heMap.set(`${tri[i]}_${tri[(i + 1) % 3]}`, { t, opp: tri[(i + 2) % 3] });
+    }
+  }
+
+  const candidates = [];
+  for (let t = 0; t < tris.length; t++) {
+    const tri = tris[t];
+    for (let i = 0; i < 3; i++) {
+      const u = tri[i], v = tri[(i + 1) % 3], c = tri[(i + 2) % 3];
+      const edgeKey = u < v ? `${u}_${v}` : `${v}_${u}`;
+      if (boundaryEdgeKeys.has(edgeKey)) continue;
+      const twin = heMap.get(`${v}_${u}`);
+      if (!twin || twin.t <= t) continue;
+      const d = twin.opp;
+      const q = [u, d, v, c];
+      const qp = q.map(idx => pts2D[idx]);
+
+      // Verify strict convexity & compute angle regularity
+      let convex = true;
+      let err = 0;
+      for (let k = 0; k < 4; k++) {
+        const a = qp[(k + 3) % 4], b = qp[k], n = qp[(k + 1) % 4];
+        if (cross2D(a, b, n) <= 1e-7) { convex = false; break; }
+        const ux = a[0] - b[0], uy = a[1] - b[1];
+        const vx = n[0] - b[0], vy = n[1] - b[1];
+        const cosA = (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1);
+        err += Math.abs(cosA); // 0 = perfect 90 deg
+      }
+      if (convex) candidates.push({ tA: t, tB: twin.t, quad: q, err });
+    }
+  }
+
+  candidates.sort((a, b) => a.err - b.err);
+  const used = new Uint8Array(tris.length);
+  const outPolys = [];
+  for (const cand of candidates) {
+    if (used[cand.tA] || used[cand.tB]) continue;
+    used[cand.tA] = 1;
+    used[cand.tB] = 1;
+    outPolys.push(cand.quad);
+  }
+  for (let t = 0; t < tris.length; t++) {
+    if (!used[t]) outPolys.push(tris[t]);
+  }
+  return outPolys;
+}
+
+/**
+ * splitInPolys(selection = selectedNodes, sides = 3):
+ * Generates a complete, balanced interior netting of `sides`-gons (3 = equilateral-ish
+ * triangles via hexagonal lattice + Constrained Delaunay + Laplacian relaxation;
+ * 4 = balanced quad pairing) across every fully selected 4+-sided polygon.
+ */
+function splitInPolys(selectionOrSides = selectedNodes, maybeSides = 3) {
+  let nodeIds = selectedNodes;
+  let sides = 3;
+  if (typeof selectionOrSides === 'number') {
+    sides = Math.round(selectionOrSides);
+  } else {
+    if (selectionOrSides instanceof Set || Array.isArray(selectionOrSides)) {
+      nodeIds = selectionOrSides;
+    }
+    if (typeof maybeSides === 'number' && Number.isFinite(maybeSides)) {
+      sides = Math.round(maybeSides);
+    }
+  }
+  sides = sides === 4 ? 4 : 3;
+
+  const selSet = new Set(nodeIds);
+  const fullFaces = [];
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    if (fv.length >= 4 && fv.every(vi => selSet.has(vi))) {
+      fullFaces.push(f);
+    }
+  }
+
+  if (fullFaces.length === 0) {
+    showToast('Select all vertices of a 4+-sided polygon for SplitInPolys');
+    return { ok: false, splitFacets: 0, addedNodes: 0, polysCreated: 0 };
+  }
+
+  pushUndoSnapshot();
+
+  const fullFaceSet = new Set(fullFaces);
+  const nextFaces = [];
+  const addedNodeIds = [];
+  let splitFacets = 0;
+  let polysCreated = 0;
+
+  for (let f = 0; f < doc.faces.length; f++) {
+    const fv = doc.faces[f];
+    if (!fullFaceSet.has(f)) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    const basis = buildFacet2DBasis(fv);
+    if (!basis) {
+      nextFaces.push(fv);
+      continue;
+    }
+
+    const k = fv.length;
+    const poly2D = fv.map(vi => basis.project(doc.vertices[vi]));
+
+    // Ensure 2D projection is CCW for Delaunay tests
+    let signedArea = 0;
+    let perimeter = 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < k; i++) {
+      const a = poly2D[i], b = poly2D[(i + 1) % k];
+      signedArea += a[0] * b[1] - b[0] * a[1];
+      perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (a[0] < minX) minX = a[0];
+      if (a[0] > maxX) maxX = a[0];
+      if (a[1] < minY) minY = a[1];
+      if (a[1] > maxY) maxY = a[1];
+    }
+    const wasReversed = signedArea < 0;
+    const workFv = wasReversed ? fv.slice().reverse() : fv.slice();
+    const workPoly2D = wasReversed ? poly2D.slice().reverse() : poly2D.slice();
+    const h = Math.max(1e-4, perimeter / k);
+
+    // Local point table: 0..k-1 = boundary vertices, k.. = generated interior Steiner vertices
+    const pts2D = workPoly2D.map(p => [p[0], p[1]]);
+    const margin = 0.52 * h;
+    const dx = h;
+    const dy = sides === 4 ? h : h * (Math.sqrt(3) / 2);
+
+    const rowStart = Math.floor(minY / dy) - 1;
+    const rowEnd = Math.ceil(maxY / dy) + 1;
+    const colStart = Math.floor(minX / dx) - 1;
+    const colEnd = Math.ceil(maxX / dx) + 1;
+
+    for (let row = rowStart; row <= rowEnd; row++) {
+      const y = row * dy;
+      const xOff = (sides === 3 && (Math.abs(row) % 2 === 1)) ? dx * 0.5 : 0;
+      for (let col = colStart; col <= colEnd; col++) {
+        const p = [col * dx + xOff, y];
+        if (!pointInPoly2D(p, workPoly2D)) continue;
+        if (minDistToPolyBoundary2D(p, workPoly2D) < margin) continue;
+        pts2D.push(p);
+      }
+    }
+
+    // If a medium polygon had no lattice hit, add its 2D centroid if well inside
+    if (pts2D.length === k && pointInPoly2D([0, 0], workPoly2D) && minDistToPolyBoundary2D([0, 0], workPoly2D) >= 0.45 * h) {
+      pts2D.push([0, 0]);
+    }
+
+    // Boundary edge set (in local indices 0..k-1) so Lawson flips never break the rim
+    const boundaryEdgeKeys = new Set();
+    for (let i = 0; i < k; i++) {
+      const u = i, v = (i + 1) % k;
+      boundaryEdgeKeys.add(u < v ? `${u}_${v}` : `${v}_${u}`);
+    }
+
+    // Initial boundary triangulation via ear-clipping (local indices 0..k-1)
+    const localIds = Array.from({ length: k }, (_, i) => i);
+    const localTris = earClipFacet(workFv, basis).map(tri => tri.map(vi => workFv.indexOf(vi)));
+    // Normalize initial localTris to strict CCW in 2D
+    for (const tri of localTris) {
+      if (cross2D(pts2D[tri[0]], pts2D[tri[1]], pts2D[tri[2]]) < 0) {
+        const tmp = tri[1]; tri[1] = tri[2]; tri[2] = tmp;
+      }
+    }
+
+    // Incrementally insert every interior Steiner point into its containing triangle
+    for (let pid = k; pid < pts2D.length; pid++) {
+      const p = pts2D[pid];
+      for (let t = 0; t < localTris.length; t++) {
+        const [a, b, c] = localTris[t];
+        if (!pointInTri2D(p, pts2D[a], pts2D[b], pts2D[c], 1e-7)) continue;
+        const sub = [];
+        if (cross2D(pts2D[a], pts2D[b], p) > 1e-8) sub.push([a, b, pid]);
+        if (cross2D(pts2D[b], pts2D[c], p) > 1e-8) sub.push([b, c, pid]);
+        if (cross2D(pts2D[c], pts2D[a], p) > 1e-8) sub.push([c, a, pid]);
+        if (sub.length >= 2) {
+          localTris.splice(t, 1, ...sub);
+        }
+        break;
+      }
+    }
+
+    // Constrained Delaunay edge-flipping
+    lawsonDelaunayFlip(localTris, pts2D, boundaryEdgeKeys);
+
+    // Iterative Laplacian relaxation on interior nodes + re-flipping for balanced netting
+    const interiorCount = pts2D.length - k;
+    if (interiorCount > 0) {
+      for (let iter = 0; iter < 6; iter++) {
+        const adj = Array.from({ length: pts2D.length }, () => new Set());
+        for (const [a, b, c] of localTris) {
+          adj[a].add(b); adj[a].add(c);
+          adj[b].add(a); adj[b].add(c);
+          adj[c].add(a); adj[c].add(b);
+        }
+        const nextPts = new Map();
+        for (let pid = k; pid < pts2D.length; pid++) {
+          const nbs = Array.from(adj[pid]);
+          if (nbs.length === 0) continue;
+          let sx = 0, sy = 0;
+          for (const nb of nbs) { sx += pts2D[nb][0]; sy += pts2D[nb][1]; }
+          const nx = pts2D[pid][0] * 0.4 + (sx / nbs.length) * 0.6;
+          const ny = pts2D[pid][1] * 0.4 + (sy / nbs.length) * 0.6;
+          if (pointInPoly2D([nx, ny], workPoly2D)) {
+            nextPts.set(pid, [nx, ny]);
+          }
+        }
+        for (const [pid, np] of nextPts.entries()) pts2D[pid] = np;
+        lawsonDelaunayFlip(localTris, pts2D, boundaryEdgeKeys);
+      }
+    }
+
+    // Final polygons (triangles for sides=3, paired quads for sides=4)
+    const finalLocalPolys = sides === 4
+      ? pairTrianglesToQuads(localTris, pts2D, boundaryEdgeKeys)
+      : localTris;
+
+    // Lift interior 2D points back into 3D mesh vertices
+    const localToGlobal = workFv.slice();
+    for (let pid = k; pid < pts2D.length; pid++) {
+      const [px, py] = pts2D[pid];
+      const v3 = basis.centroid.clone()
+        .addScaledVector(basis.tangentX, px)
+        .addScaledVector(basis.tangentY, py);
+      const gid = doc.vertices.length;
+      doc.vertices.push(v3);
+      localToGlobal.push(gid);
+      addedNodeIds.push(gid);
+    }
+
+    for (const lp of finalLocalPolys) {
+      const gp = lp.map(li => localToGlobal[li]);
+      if (wasReversed) gp.reverse();
+      nextFaces.push(gp);
+      polysCreated++;
+    }
+    splitFacets++;
+  }
+
+  doc.faces = nextFaces;
+  for (const gid of addedNodeIds) selectedNodes.add(gid);
+  hoveredNode = -1;
+  hoveredLink = -1;
+  hoveredFace = -1;
+  rebuildVisuals();
+  markDirty();
+
+  showToast(`SplitInPolys(${sides}): ${splitFacets} facet(s) → ${polysCreated} polys (+${addedNodeIds.length} nodes)`);
+  return { ok: true, sides, splitFacets, addedNodes: addedNodeIds.length, polysCreated, newNodes: addedNodeIds };
 }
 
 // --- Modal Helpers ---
@@ -2171,6 +2469,13 @@ elNsOpName.addEventListener('keydown', (e) => {
   }
 });
 
+elPolyOpacity.addEventListener('input', () => {
+  polyOpacity = parseFloat(elPolyOpacity.value);
+  elPolyOpacityVal.textContent = polyOpacity.toFixed(2);
+  if (polyMesh && polyMesh.material) polyMesh.material.opacity = polyOpacity;
+  requestRender();
+});
+
 elNodeScale.addEventListener('input', () => {
   nodeScaleMult = parseFloat(elNodeScale.value);
   elNodeScaleVal.textContent = `${nodeScaleMult.toFixed(1)}×`;
@@ -2240,7 +2545,15 @@ document.getElementById('btn-move-back').addEventListener('click', () => moveBac
 document.getElementById('btn-flip-x').addEventListener('click', () => flipX());
 document.getElementById('btn-flip-y').addEventListener('click', () => flipY());
 document.getElementById('btn-flip-z').addEventListener('click', () => flipZ());
-document.getElementById('btn-split-link').addEventListener('click', () => splitLink());
+document.getElementById('btn-split-link').addEventListener('click', () => {
+  const parts = parseInt(elSplitLinkParts ? elSplitLinkParts.value : '2', 10) || 2;
+  splitLink(parts);
+});
+elBtnSplitInPolys.addEventListener('click', () => {
+  const sides = parseInt(elSplitPolysSides ? elSplitPolysSides.value : '3', 10) || 3;
+  splitInPolys(selectedNodes, sides);
+});
+elBtnSplitFacetTris.addEventListener('click', () => splitFacetToTriangles());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
 elBtnAddBarycenter.addEventListener('click', () => addBaricenterVertex());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
@@ -2319,7 +2632,9 @@ function buildAiStudioContext() {
       '{"op":"flip_x"}',
       '{"op":"flip_y"}',
       '{"op":"flip_z"}',
-      '{"op":"split_link","nodes":[0,1]}',
+      '{"op":"split_link","parts":2,"nodes":[0,1]}',
+      '{"op":"split_in_polys","sides":3,"nodes":[0,1,2,3]}',
+      '{"op":"split_facet_to_triangles","nodes":[0,1,2,3]}',
       '{"op":"delete_nodes","nodes":[0]}',
       '{"op":"add_baricenter_vertex","nodes":[0,1,2]}',
       '{"op":"coplanarity_check"}',
@@ -2360,9 +2675,21 @@ async function handleStudioAiAction(action) {
   if (op === 'flip_z') return flipZ();
 
   if (op === 'split_link') {
+    const parts = parseInt(action.parts ?? action.count ?? 2, 10) || 2;
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    const res = splitLink(nodes);
+    const res = splitLink(parts, nodes);
     return { ok: res.splitLinks > 0, ...res };
+  }
+
+  if (op === 'split_in_polys') {
+    const sides = parseInt(action.sides ?? 3, 10) || 3;
+    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
+    return splitInPolys(nodes, sides);
+  }
+
+  if (op === 'split_facet_to_triangles') {
+    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
+    return splitFacetToTriangles(nodes);
   }
 
   if (op === 'delete_nodes') {
@@ -2550,6 +2877,8 @@ async function boot() {
     flipY,
     flipZ,
     splitLink,
+    splitInPolys,
+    splitFacetToTriangles,
     deleteNodes,
     addBaricenterVertex,
     deleteCoPlanarLinks,
@@ -2575,4 +2904,8 @@ async function boot() {
   }
 }
 
-window.addEventListener('load', boot);
+if (document.readyState !== 'loading') {
+  boot();
+} else {
+  document.addEventListener('DOMContentLoaded', boot, { once: true });
+}

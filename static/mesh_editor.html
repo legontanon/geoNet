@@ -248,8 +248,16 @@
         <!-- Coplanar Link Tools -->
         <div class="ms-card">
           <div class="ms-label">5. Topology &amp; Coplanar Links</div>
+          <div class="flex gap-1.5">
+            <button id="btn-split-link" class="ms-btn text-sky-300 flex-1" title="Split link(s) between selected vertices into N equal segments (default 2)">÷ SplitLink</button>
+            <input id="split-link-parts" class="ms-input w-14 text-center" type="number" min="2" max="16" step="1" value="2" title="Number of segments for SplitLink(n)" />
+          </div>
+          <div class="flex gap-1.5">
+            <button id="btn-split-in-polys" class="ms-btn text-emerald-300 flex-1" title="Generate a complete, balanced interior polygon netting (3=triangles, 4=quads) for selected facet(s)" disabled>⊞ SplitInPolys</button>
+            <input id="split-polys-sides" class="ms-input w-14 text-center" type="number" min="3" max="4" step="1" value="3" title="Target polygon sides for SplitInPolys(selection, sides)" />
+          </div>
           <div class="grid grid-cols-2 gap-1.5">
-            <button id="btn-split-link" class="ms-btn text-sky-300" title="Insert midpoint node(s) on link(s) between selected vertices">÷ SplitLink()</button>
+            <button id="btn-split-facet-tris" class="ms-btn text-violet-300" title="Split selected polygonal facet(s) into triangles using only existing vertices" disabled>△ SplitFacet</button>
             <button id="btn-delete-nodes" class="ms-btn text-rose-300" title="Delete selected nodes and cap each hole with the fewest possible polygons">✕ DeleteNodes</button>
           </div>
           <button id="btn-add-barycenter" class="ms-btn text-emerald-300" title="Add a detached vertex at the barycenter of 3+ selected coplanar nodes" disabled>+ AddBaricenterVertex()</button>

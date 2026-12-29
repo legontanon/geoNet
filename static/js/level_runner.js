@@ -331,5 +331,8 @@ export function connectLivePreview(onPreview) {
       }
     } catch (_) {}
   };
+  const closeEs = () => { try { es.close(); } catch (_) {} };
+  window.addEventListener('pagehide', closeEs);
+  window.addEventListener('beforeunload', closeEs);
   return es;
 }

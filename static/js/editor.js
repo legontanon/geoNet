@@ -48,6 +48,7 @@ const elSolverGrid = document.getElementById('ed-solver-grid');
 const elJson = document.getElementById('ed-json');
 const elPowered = document.getElementById('ed-powered');
 const elDraws = document.getElementById('ed-draws');
+const elHoverFace = document.getElementById('ed-hover-face');
 const elGenStatus = document.getElementById('gen-status');
 const elGenStatusText = document.getElementById('gen-status-text');
 const elToast = document.getElementById('toast');
@@ -82,6 +83,9 @@ const engine = new Net3Engine({
   onSearching: (active, text) => {
     elGenStatus.classList.toggle('hidden', !active);
     if (text) elGenStatusText.textContent = text;
+  },
+  onHoverFace: (faceId) => {
+    if (elHoverFace) elHoverFace.textContent = faceId >= 0 ? String(faceId) : '';
   },
   onStats: ({ poweredCount, totalFaces }) => {
     elPowered.textContent = `Pow: ${poweredCount}/${totalFaces}`;
@@ -312,42 +316,44 @@ async function refreshObjectRefCaches() {
 async function refreshFactoryList(selectId = null) {
   try {
     const r = await fetch('/api/objects/level_factories');
-    if (!r.ok) return;
+    if (!r.ok) {
+      console.error('[LevelFactoryEditor] /api/objects/level_factories failed:', r.status);
+      elLfSelect.innerHTML = `<option value="">-- Server error (${r.status}) — restart server.py --</option>`;
+      return;
+    }
     const d = await r.json();
     const items = d.items || [];
     elLfSelect.innerHTML = `<option value="">-- Saved LevelFactories (${items.length}) --</option>` +
       items.map(it => `<option value="${it.id}">${it.id} · ${it.title || it.id}</option>`).join('');
     if (selectId && items.some(it => it.id === selectId)) elLfSelect.value = selectId;
-  } catch (_) {}
-}
-
-async function refreshGameFieldSelect(meshId, desiredField = 'all') {
-  try {
-    const { topo, namedSets } = await resolveMeshAndNamedSets(meshId);
-    const names = Object.keys(namedSets).filter(n => n !== 'none');
-    elGameField.innerHTML = '';
-    for (const name of names) {
-      const nodeSet = new Set(namedSets[name]);
-      let faceCount = 0;
-      for (let f = 0; f < topo.N; f++) {
-        if (topo.faces[f].every(vi => nodeSet.has(vi))) faceCount++;
-      }
-      const opt = document.createElement('option');
-      opt.value = name;
-      opt.textContent = `${name} (${namedSets[name].length} nodes → ${faceCount} polys)`;
-      elGameField.appendChild(opt);
-    }
-    elGameField.value = names.includes(desiredField) ? desiredField : 'all';
-    factorySpec.gameField = elGameField.value;
-    elFieldMeta.textContent = `${topo.N} total polys`;
   } catch (err) {
-    elGameField.innerHTML = '<option value="all">all</option>';
-    elFieldMeta.textContent = 'mesh error';
+    console.error('[LevelFactoryEditor] refreshFactoryList error:', err);
   }
 }
 
 function refreshFactoryJson() {
   elJson.value = JSON.stringify(factorySpec, null, 2);
+}
+
+async function refreshGameFieldSelect(meshId, selectedField = 'all') {
+  try {
+    const { topo, namedSets } = await resolveMeshAndNamedSets(meshId);
+    const customNames = Object.keys(namedSets).filter(k => k !== 'all' && k !== 'none').sort();
+    const names = ['all', ...customNames];
+    elGameField.innerHTML = names.map(k => {
+      const cnt = (namedSets[k] || []).length;
+      return `<option value="${k}">${k} (${cnt} nodes)</option>`;
+    }).join('');
+    const chosen = names.includes(selectedField) ? selectedField : 'all';
+    elGameField.value = chosen;
+    factorySpec.gameField = chosen;
+    elFieldMeta.textContent = `${topo.N} base polys`;
+  } catch (err) {
+    console.error('[LevelFactoryEditor] refreshGameFieldSelect error:', err);
+    elGameField.innerHTML = '<option value="all">all</option>';
+    elGameField.value = 'all';
+    factorySpec.gameField = 'all';
+  }
 }
 
 async function syncUIFromFactorySpec() {
@@ -465,6 +471,7 @@ async function runFactoryBuild({ forceRandomSeed = false } = {}) {
     syncThemeDialogInputs();
     refreshFactoryJson();
   } catch (err) {
+    console.error('[LevelFactoryEditor] runFactoryBuild error:', err);
     showToast(`Factory error: ${err.message}`);
   } finally {
     elGenStatus.classList.add('hidden');
@@ -691,24 +698,37 @@ const aiChat = mountAiChat({
   }, null, 2)}`
 });
 
-connectLivePreview((spec) => {
-  loadResolvedLevel(engine, spec, null);
-  syncThemeDialogInputs();
-  aiChat.setLevelId(spec.id || factorySpec.id);
-  showToast(`AI Live Preview: ${spec.title || spec.id}`);
-});
-
 // --- Boot ---
 async function boot() {
+  console.log('[LevelFactoryEditor] boot:start', { readyState: document.readyState, hasTHREE: typeof THREE !== 'undefined' });
   populateRegistrySelects();
+  console.log('[LevelFactoryEditor] boot:step1_registries_populated');
   await refreshObjectRefCaches();
+  console.log('[LevelFactoryEditor] boot:step2_object_refs_loaded');
   await refreshFactoryList();
+  console.log('[LevelFactoryEditor] boot:step3_factory_list_loaded');
   try {
     const r = await fetch('/api/objects/level_factories/geo_180_standard');
     if (r.ok) factorySpec = createDefaultFactorySpec(await r.json());
-  } catch (_) {}
+  } catch (err) {
+    console.error('[LevelFactoryEditor] default factory fetch error:', err);
+  }
   await syncUIFromFactorySpec();
+  console.log('[LevelFactoryEditor] boot:step4_ui_synced', { meshId: factorySpec.meshId, gameField: factorySpec.gameField });
   await runFactoryBuild();
+  console.log('[LevelFactoryEditor] boot:step5_build_done');
+
+  // Open SSE live-preview AFTER initial fetches so it never competes for HTTP/1.1 slots
+  connectLivePreview((spec) => {
+    loadResolvedLevel(engine, spec, null);
+    syncThemeDialogInputs();
+    aiChat.setLevelId(spec.id || factorySpec.id);
+    showToast(`AI Live Preview: ${spec.title || spec.id}`);
+  });
 }
 
-window.addEventListener('load', boot);
+if (document.readyState !== 'loading') {
+  boot();
+} else {
+  document.addEventListener('DOMContentLoaded', boot, { once: true });
+}

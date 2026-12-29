@@ -1,0 +1,49 @@
+{
+  "id": "inflated_cube_54",
+  "kind": "levelFactory",
+  "title": "InflatedCube",
+  "meshId": "cube_54_inflated",
+  "gameField": "all",
+  "startPoint": {
+    "strategy": "fixed_face",
+    "faceId": 4,
+    "markerMeshId": "crystal_tall",
+    "pathColor": "#ffffff",
+    "tileIndicator": {
+      "enabled": true,
+      "style": "halo",
+      "color": "#fbbf24"
+    }
+  },
+  "treeGenerator": {
+    "id": "biased_growing_tree",
+    "params": {
+      "targetTier": "Brutal",
+      "seed": "",
+      "dfsBias": 0.8,
+      "deg2Penalty": 0.7,
+      "maxIter": 150,
+      "scrambleAwayProb": 0.85,
+      "mutateWorseProb": 0.1
+    }
+  },
+  "verifier": {
+    "id": "dsu_uniqueness_1ply",
+    "params": {
+      "useLookahead": true,
+      "requireUnique": true,
+      "requireConnected": true,
+      "allowLoops": false
+    }
+  },
+  "runtime": {
+    "id": "net3_standard_runtime",
+    "params": {
+      "theme": "ember_forge",
+      "shakeup": "standard_full",
+      "diveAnim": "dive_deathstar",
+      "endAnim": "power_wave_spin",
+      "logger": "campaign_full"
+    }
+  }
+}

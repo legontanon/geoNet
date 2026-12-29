@@ -1,0 +1,49 @@
+{
+  "id": "Star__80_",
+  "kind": "levelFactory",
+  "title": "Star 80",
+  "meshId": "star_80",
+  "gameField": "all",
+  "startPoint": {
+    "strategy": "tree_center",
+    "faceId": 0,
+    "markerMeshId": "octahedron",
+    "pathColor": "#ffa348",
+    "tileIndicator": {
+      "enabled": true,
+      "style": "ring",
+      "color": "#fbbf24"
+    }
+  },
+  "treeGenerator": {
+    "id": "biased_growing_tree",
+    "params": {
+      "targetTier": "Brutal",
+      "seed": "",
+      "dfsBias": 0.8,
+      "deg2Penalty": 0.7,
+      "maxIter": 150,
+      "scrambleAwayProb": 0.85,
+      "mutateWorseProb": 0.1
+    }
+  },
+  "verifier": {
+    "id": "dsu_uniqueness_1ply",
+    "params": {
+      "useLookahead": true,
+      "requireUnique": true,
+      "requireConnected": true,
+      "allowLoops": false
+    }
+  },
+  "runtime": {
+    "id": "net3_standard_runtime",
+    "params": {
+      "theme": "emerald_matrix",
+      "shakeup": "standard_full",
+      "diveAnim": "dramatic_dive",
+      "endAnim": "power_wave_spin",
+      "logger": "campaign_full"
+    }
+  }
+}

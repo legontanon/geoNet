@@ -16,6 +16,7 @@ export class Net3Engine {
     this.onToast = opts.onToast || (() => {});
     this.onDrawCalls = opts.onDrawCalls || (() => {});
     this.onSearching = opts.onSearching || (() => {});
+    this.onHoverFace = opts.onHoverFace || (() => {});
 
     this.colors = createColorPalette();
     this.themeOverrides = null;
@@ -1450,6 +1451,7 @@ export class Net3Engine {
     }
 
     this.container.classList.toggle('hover-tile', this.hoveredFace !== -1 || this.hoveredHexBtn !== -1);
+    this.onHoverFace(this.hoveredFace);
     this.requestRender();
   }
 

@@ -47,9 +47,9 @@ Always keep explanations concise and preview your changes so the user sees them 
 
 const DEFAULT_SETTINGS = {
   modelUrl: 'http://127.0.0.1:9931/v1/chat/completions',
-  modelName: 'qwen2.5-coder:7b',
+  modelName: '',
   apiKey: '',
-  temperature: 0.4,
+  temperature: '',
   useProxy: true,
   autoRunActions: true,
   maxHistory: 16,
@@ -462,11 +462,11 @@ export function mountAiChat(opts = {}) {
         <div style="display:grid;grid-template-columns:1fr 78px;gap:8px;">
           <div class="n3c-field">
             <label>Model Name</label>
-            <input id="n3c-set-model" class="n3c-input" type="text" placeholder="qwen2.5-coder:7b" />
+            <input id="n3c-set-model" class="n3c-input" type="text" placeholder="(optional — omit if empty)" />
           </div>
           <div class="n3c-field">
             <label>Temp</label>
-            <input id="n3c-set-temp" class="n3c-input" type="number" min="0" max="2" step="0.1" />
+            <input id="n3c-set-temp" class="n3c-input" type="number" min="0" max="2" step="0.1" placeholder="auto" />
           </div>
         </div>
 
@@ -598,8 +598,8 @@ export function mountAiChat(opts = {}) {
   // --- Settings Sync ---
   function loadSettingsIntoUI() {
     elSetUrl.value = settings.modelUrl;
-    elSetModel.value = settings.modelName;
-    elSetTemp.value = String(settings.temperature);
+    elSetModel.value = settings.modelName || '';
+    elSetTemp.value = (settings.temperature === '' || settings.temperature === null || settings.temperature === undefined) ? '' : String(settings.temperature);
     elSetKey.value = settings.apiKey;
     elSetHist.value = String(settings.maxHistory);
     elSetProxy.checked = Boolean(settings.useProxy);
@@ -612,8 +612,14 @@ export function mountAiChat(opts = {}) {
 
   function persistSettingsFromUI() {
     settings.modelUrl = elSetUrl.value.trim() || DEFAULT_SETTINGS.modelUrl;
-    settings.modelName = elSetModel.value.trim() || DEFAULT_SETTINGS.modelName;
-    settings.temperature = Math.max(0, Math.min(2, parseFloat(elSetTemp.value) || 0.4));
+    settings.modelName = elSetModel.value.trim();
+    const rawTemp = elSetTemp.value.trim();
+    if (rawTemp === '') {
+      settings.temperature = '';
+    } else {
+      const parsedTemp = parseFloat(rawTemp);
+      settings.temperature = Number.isFinite(parsedTemp) ? Math.max(0, Math.min(2, parsedTemp)) : '';
+    }
     settings.apiKey = elSetKey.value;
     settings.maxHistory = Math.max(2, Math.min(50, parseInt(elSetHist.value, 10) || 16));
     settings.useProxy = elSetProxy.checked;
@@ -835,11 +841,18 @@ export function mountAiChat(opts = {}) {
 
   async function callLocalModel(messages) {
     const payload = {
-      model: settings.modelName,
       messages,
-      temperature: settings.temperature,
       stream: false
     };
+    const modelStr = String(settings.modelName ?? '').trim();
+    if (modelStr !== '') {
+      payload.model = modelStr;
+    }
+    const rawTemp = settings.temperature;
+    if (rawTemp !== '' && rawTemp !== null && rawTemp !== undefined) {
+      const tVal = Number(rawTemp);
+      if (Number.isFinite(tVal)) payload.temperature = tVal;
+    }
 
     const headers = { 'Content-Type': 'application/json' };
     if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey}`;
@@ -850,8 +863,8 @@ export function mountAiChat(opts = {}) {
       mode: settings.useProxy ? 'proxy' : 'direct',
       endpoint: targetEndpoint,
       modelUrl: settings.modelUrl,
-      model: settings.modelName,
-      temperature: settings.temperature,
+      model: payload.model ?? '(omitted)',
+      temperature: payload.temperature ?? '(omitted)',
       messageCount: messages.length,
       payload
     });

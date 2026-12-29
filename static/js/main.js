@@ -102,6 +102,7 @@ const aiChat = mountAiChat({
 });
 
 async function boot() {
+  console.log('[Net3 Runtime] boot:start', { readyState: document.readyState, initLevelId, initMesh });
   // Subscribe to local AI live-preview stream
   connectLivePreview((spec) => {
     customTitle = spec.title || '';
@@ -139,4 +140,8 @@ async function boot() {
   }
 }
 
-window.addEventListener('load', boot);
+if (document.readyState !== 'loading') {
+  boot();
+} else {
+  document.addEventListener('DOMContentLoaded', boot, { once: true });
+}
