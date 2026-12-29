@@ -46,7 +46,7 @@ Mesh Introspection & Sculpting (Tiers 1-3):
 Always keep explanations concise and preview your changes so the user sees them live in 3D.`;
 
 const DEFAULT_SETTINGS = {
-  modelUrl: 'http://127.0.0.1:11434/v1/chat/completions',
+  modelUrl: 'http://127.0.0.1:9931/v1/chat/completions',
   modelName: 'qwen2.5-coder:7b',
   apiKey: '',
   temperature: 0.4,
@@ -56,6 +56,15 @@ const DEFAULT_SETTINGS = {
   systemMessage: DEFAULT_SYSTEM_PROMPT,
   globalMemory: ''
 };
+
+
+const AI_DEBUG = true;
+function aiLog(step, detail) {
+  if (!AI_DEBUG) return;
+  const ts = new Date().toISOString().slice(11, 23);
+  if (detail !== undefined) console.log(`[Net3 AI ${ts}] ${step}`, detail);
+  else console.log(`[Net3 AI ${ts}] ${step}`);
+}
 
 function makeId(prefix = 'chat') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -116,6 +125,7 @@ function extractActions(text) {
 }
 
 async function executeNet3Action(action) {
+  aiLog('executeNet3Action:start', action);
   const op = action.op;
   const kind = action.kind;
   const id = action.id;
@@ -365,6 +375,14 @@ export function mountAiChat(opts = {}) {
   const startMinimized = Boolean(opts.startMinimized);
 
   let settings = { ...DEFAULT_SETTINGS, ...loadJson(SETTINGS_KEY, {}) };
+  aiLog('mountAiChat:init', {
+    modelUrl: settings.modelUrl,
+    modelName: settings.modelName,
+    useProxy: settings.useProxy,
+    autoRunActions: settings.autoRunActions,
+    hasCustomContext: typeof opts.getContext === 'function',
+    hasCustomAction: typeof opts.executeCustomAction === 'function'
+  });
   let chatsByLevel = loadJson(CHATS_KEY, {});
   let memoryByLevel = loadJson(MEMORY_KEY, {});
   let activeLevelId = getLevelId() || 'default_level';
@@ -432,8 +450,9 @@ export function mountAiChat(opts = {}) {
 
         <div class="n3c-field">
           <label>Model URL (OpenAI-compatible)</label>
-          <input id="n3c-set-url" class="n3c-input" type="text" placeholder="http://127.0.0.1:11434/v1/chat/completions" />
+          <input id="n3c-set-url" class="n3c-input" type="text" placeholder="http://127.0.0.1:9931/v1/chat/completions" />
           <div style="display:flex;gap:5px;margin-top:2px;">
+            <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:9931/v1/chat/completions" style="font-size:10px;padding:2px 6px;color:#7dd3fc;">Local :9931</button>
             <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:11434/v1/chat/completions" style="font-size:10px;padding:2px 6px;">Ollama :11434</button>
             <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:1234/v1/chat/completions" style="font-size:10px;padding:2px 6px;">LM Studio :1234</button>
             <button type="button" class="n3c-icon-btn" data-url="http://127.0.0.1:8081/v1/chat/completions" style="font-size:10px;padding:2px 6px;">llama.cpp :8081</button>
@@ -804,6 +823,13 @@ export function mountAiChat(opts = {}) {
         out.push({ role: 'user', content: `Net3 API Tool Result:\n${m.content}` });
       }
     }
+    const totalChars = out.reduce((acc, m) => acc + String(m.content || '').length, 0);
+    aiLog('buildPromptMessages:done', {
+      levelId: activeLevelId,
+      messageCount: out.length,
+      totalChars,
+      roles: out.map(m => m.role)
+    });
     return out;
   }
 
@@ -818,36 +844,82 @@ export function mountAiChat(opts = {}) {
     const headers = { 'Content-Type': 'application/json' };
     if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey}`;
 
-    if (settings.useProxy) {
-      const resp = await fetch('/api/ai/proxy', {
+    const t0 = performance.now();
+    const targetEndpoint = settings.useProxy ? '/api/ai/proxy' : settings.modelUrl;
+    aiLog('callLocalModel:request', {
+      mode: settings.useProxy ? 'proxy' : 'direct',
+      endpoint: targetEndpoint,
+      modelUrl: settings.modelUrl,
+      model: settings.modelName,
+      temperature: settings.temperature,
+      messageCount: messages.length,
+      payload
+    });
+
+    let resp;
+    try {
+      resp = await fetch(targetEndpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: settings.useProxy ? { 'Content-Type': 'application/json' } : headers,
         signal: abortCtrl.signal,
-        body: JSON.stringify({
-          url: settings.modelUrl,
-          apiKey: settings.apiKey || '',
-          payload
-        })
+        body: JSON.stringify(
+          settings.useProxy
+            ? { url: settings.modelUrl, apiKey: settings.apiKey || '', payload }
+            : payload
+        )
       });
-      const data = await resp.json();
-      if (!resp.ok || data.error) {
-        throw new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error || data));
-      }
-      return data;
+    } catch (fetchErr) {
+      aiLog('callLocalModel:fetch_error', {
+        name: fetchErr.name,
+        message: fetchErr.message,
+        elapsedMs: Math.round(performance.now() - t0)
+      });
+      throw fetchErr;
     }
 
-    const resp = await fetch(settings.modelUrl, {
-      method: 'POST',
-      headers,
-      signal: abortCtrl.signal,
-      body: JSON.stringify(payload)
+    const elapsedMs = Math.round(performance.now() - t0);
+    aiLog('callLocalModel:response_headers', {
+      status: resp.status,
+      statusText: resp.statusText,
+      ok: resp.ok,
+      contentType: resp.headers.get('content-type'),
+      elapsedMs
     });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return await resp.json();
+
+    const rawText = await resp.text();
+    aiLog('callLocalModel:raw_body', {
+      bytes: rawText.length,
+      preview: rawText.slice(0, 600),
+      full: rawText
+    });
+
+    if (!rawText || !rawText.trim()) {
+      throw new Error(`Empty response body (HTTP ${resp.status}) after ${elapsedMs}ms`);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch (parseErr) {
+      aiLog('callLocalModel:json_parse_error', { message: parseErr.message, rawPreview: rawText.slice(0, 300) });
+      throw new Error(`Non-JSON response (HTTP ${resp.status}): ${rawText.slice(0, 180)}`);
+    }
+
+    aiLog('callLocalModel:parsed_json', data);
+
+    if (!resp.ok || data.error) {
+      const errMsg = typeof data.error === 'string'
+        ? data.error
+        : JSON.stringify(data.error || data);
+      aiLog('callLocalModel:api_error', { status: resp.status, errMsg });
+      throw new Error(errMsg || `HTTP ${resp.status}`);
+    }
+    return data;
   }
 
   async function sendMessage() {
     if (busy) {
+      aiLog('sendMessage:abort_clicked');
       if (abortCtrl) abortCtrl.abort();
       return;
     }
@@ -855,6 +927,8 @@ export function mountAiChat(opts = {}) {
     if (!text) return;
 
     const chat = getActiveChat();
+    aiLog('sendMessage:start', { levelId: activeLevelId, chatId: chat.id, text });
+
     if (chat.messages.length === 0) {
       chat.title = text.length > 32 ? text.slice(0, 32) + '…' : text;
     }
@@ -869,25 +943,61 @@ export function mountAiChat(opts = {}) {
     render();
 
     try {
-      const data = await callLocalModel(buildPromptMessages(chat));
+      aiLog('sendMessage:step1_build_prompt');
+      const promptMsgs = buildPromptMessages(chat);
+
+      aiLog('sendMessage:step2_call_model', { url: settings.modelUrl, model: settings.modelName });
+      const data = await callLocalModel(promptMsgs);
+
+      aiLog('sendMessage:step3_extract_reply', {
+        hasChoices: Array.isArray(data.choices),
+        choiceCount: Array.isArray(data.choices) ? data.choices.length : 0,
+        keys: Object.keys(data || {})
+      });
+
       const choice = data.choices && data.choices[0];
-      const reply = (choice && choice.message && choice.message.content)
-        || (data.message && data.message.content)
-        || JSON.stringify(data);
+      const msgObj = (choice && choice.message) || data.message || null;
+      let reply = (msgObj && typeof msgObj.content === 'string' && msgObj.content.length > 0 ? msgObj.content : null)
+        || (msgObj && typeof msgObj.reasoning_content === 'string' && msgObj.reasoning_content.length > 0 ? msgObj.reasoning_content : null)
+        || (choice && typeof choice.text === 'string' && choice.text.length > 0 ? choice.text : null)
+        || (typeof data.response === 'string' && data.response.length > 0 ? data.response : null)
+        || (typeof data.content === 'string' && data.content.length > 0 ? data.content : null);
+
+      if (!reply) {
+        aiLog('sendMessage:empty_reply_warning', { choice, data });
+        reply = `[Empty model content] Raw keys: ${Object.keys(data || {}).join(', ')}
+\`\`\`json
+${JSON.stringify(data, null, 2).slice(0, 800)}
+\`\`\``;
+      } else {
+        aiLog('sendMessage:reply_extracted', { length: reply.length, preview: reply.slice(0, 240) });
+      }
 
       chat.messages.push({ role: 'assistant', content: reply });
       chat.updatedAt = Date.now();
 
-      if (settings.autoRunActions) {
-        const actions = extractActions(reply);
-        for (const act of actions) {
+      const actions = extractActions(reply);
+      aiLog('sendMessage:step4_actions_extracted', { count: actions.length, autoRun: settings.autoRunActions, actions });
+
+      if (settings.autoRunActions && actions.length > 0) {
+        for (let idx = 0; idx < actions.length; idx++) {
+          const act = actions[idx];
+          aiLog(`sendMessage:step5_run_action[${idx}]`, act);
+          try {
           const customRes = executeCustomAction ? await executeCustomAction(act) : null;
           const res = customRes !== null ? customRes : await executeNet3Action(act);
-          chat.messages.push({ role: 'tool', content: `[${act.op}] ${JSON.stringify(res)}` });
+            aiLog(`sendMessage:step5_action_result[${idx}]`, res);
+            chat.messages.push({ role: 'tool', content: `[${act.op}] ${JSON.stringify(res)}` });
+          } catch (actErr) {
+            aiLog(`sendMessage:step5_action_error[${idx}]`, actErr);
+            chat.messages.push({ role: 'error', content: `Action ${act.op} failed: ${actErr.message}` });
+          }
         }
       }
       saveJson(CHATS_KEY, chatsByLevel);
+      aiLog('sendMessage:step6_complete');
     } catch (err) {
+      aiLog('sendMessage:caught_error', { name: err.name, message: err.message, stack: err.stack });
       if (err.name !== 'AbortError') {
         chat.messages.push({ role: 'error', content: `Model request failed: ${err.message}` });
         saveJson(CHATS_KEY, chatsByLevel);
@@ -897,6 +1007,7 @@ export function mountAiChat(opts = {}) {
       abortCtrl = null;
       elSend.textContent = 'Send';
       render();
+      aiLog('sendMessage:finally_done');
     }
   }
 

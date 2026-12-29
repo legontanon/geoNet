@@ -558,7 +558,14 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                 target_url = str(body.get("url", "")).strip()
                 if not (target_url.startswith("http://") or target_url.startswith("https://")):
                     raise ValueError("Model URL must start with http:// or https://")
-                payload_bytes = json.dumps(body.get("payload", {})).encode("utf-8")
+                payload_obj = body.get("payload", {})
+                payload_bytes = json.dumps(payload_obj).encode("utf-8")
+                msgs = payload_obj.get("messages") if isinstance(payload_obj, dict) else None
+                print(
+                    f"[ai/proxy] -> POST {target_url} model={payload_obj.get('model') if isinstance(payload_obj, dict) else '?'} "
+                    f"msgs={len(msgs) if isinstance(msgs, list) else '?'} bytes={len(payload_bytes)}",
+                    flush=True,
+                )
                 headers = {"Content-Type": "application/json"}
                 api_key = str(body.get("apiKey", "")).strip()
                 if api_key:
@@ -566,6 +573,11 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                 req = urllib.request.Request(target_url, data=payload_bytes, headers=headers, method="POST")
                 with urllib.request.urlopen(req, timeout=120) as resp:
                     resp_bytes = resp.read()
+                    print(
+                        f"[ai/proxy] <- HTTP {resp.status} bytes={len(resp_bytes)} "
+                        f"preview={resp_bytes[:200].decode('utf-8', errors='replace')!r}",
+                        flush=True,
+                    )
                     self.send_response(resp.status)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(resp_bytes)))
@@ -573,9 +585,11 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                     self.wfile.write(resp_bytes)
             except urllib.error.HTTPError as exc:
                 err_body = exc.read().decode("utf-8", errors="replace")
+                print(f"[ai/proxy] !! HTTPError {exc.code}: {err_body[:400]}", flush=True)
                 self._send_json(exc.code, {"ok": False, "error": f"HTTP {exc.code}: {err_body[:400]}"})
             except Exception as exc:
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+                print(f"[ai/proxy] !! Exception: {type(exc).__name__}: {exc}", flush=True)
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             return
 
         if path == "/api/meshes":
