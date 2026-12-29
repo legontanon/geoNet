@@ -309,6 +309,9 @@ export function loadResolvedLevel(engine, spec, telemetry = null) {
       telemetry.session.model.level_id = spec.id || null;
     }
 
+    if (spec.startPoint && typeof engine.applyStartPoint === 'function') {
+      engine.applyStartPoint(spec.startPoint);
+    }
     engine.victoryShown = false;
     engine.refreshNetworkVisuals();
 

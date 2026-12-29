@@ -42,6 +42,8 @@ export class Net3Engine {
     this.lockDotInstMesh = null;
     this.hexBtnInstMesh = null;
     this.serverCrystalMesh = null;
+    this.startIndicatorMesh = null;
+    this.startPointConfig = null;
 
     this._dummyMat = new THREE.Matrix4();
     this._basisMat = new THREE.Matrix4();
@@ -146,7 +148,7 @@ export class Net3Engine {
     const meshes = [
       this.innerShellMesh, this.mergedTilesMesh, this.pipeInstMesh, this.elbowInstMesh,
       this.hubInstMesh, this.puckCollarInstMesh, this.puckCoreInstMesh,
-      this.lockDotInstMesh, this.hexBtnInstMesh, this.serverCrystalMesh
+      this.lockDotInstMesh, this.hexBtnInstMesh, this.serverCrystalMesh, this.startIndicatorMesh
     ];
     for (const mesh of meshes) {
       if (!mesh) continue;
@@ -159,7 +161,7 @@ export class Net3Engine {
     }
     this.innerShellMesh = this.mergedTilesMesh = this.pipeInstMesh = this.elbowInstMesh = null;
     this.hubInstMesh = this.puckCollarInstMesh = this.puckCoreInstMesh = null;
-    this.lockDotInstMesh = this.hexBtnInstMesh = this.serverCrystalMesh = null;
+    this.lockDotInstMesh = this.hexBtnInstMesh = this.serverCrystalMesh = this.startIndicatorMesh = null;
     this.tileData = [];
     this.triToFace = [];
     this.pipeToFace = [];
@@ -627,7 +629,197 @@ export class Net3Engine {
     this.pipeInstMesh.instanceMatrix.needsUpdate = true;
     this._updateAllHexButtons();
     if (this.themeOverrides) this._syncThemeToMaterials();
+    if (this.startPointConfig) this._applyStartPointVisuals();
     this.alignNormalToCamera(rootT.normal, false);
+  }
+
+
+  loadBuiltLevel({
+    meshId = 'custom',
+    topo,
+    solvedMasks,
+    currentMasks,
+    rootFace = 0,
+    seed = 'factory',
+    solver = null,
+    difficulty = null,
+    mutations = 0,
+    genMs = 0,
+    startPoint = null,
+    abandonReason = 'factory_build'
+  } = {}) {
+    if (this.telemetry && this.game && !this.victoryShown) {
+      this.telemetry.finish('abandoned', abandonReason, this.game, false);
+    }
+    this.currentMeshId = meshId;
+    this.currentTier = 'Factory';
+    this.victoryShown = false;
+    this.moves = 0;
+    this.elapsedSec = 0;
+    this.topo = topo;
+    this.startPointConfig = startPoint || null;
+
+    const solvedArr = solvedMasks instanceof Uint8Array ? solvedMasks : new Uint8Array(solvedMasks);
+    const curArr = currentMasks instanceof Uint8Array ? currentMasks : new Uint8Array(currentMasks || solvedArr);
+    const safeRoot = (rootFace >= 0 && rootFace < topo.N) ? rootFace : 0;
+    const solverRes = solver || runSolver(topo, solvedArr, true);
+    const diff = difficulty || scoreDifficulty(topo.N, topo.M, solverRes);
+
+    this.game = {
+      seed,
+      isCustomTree: true,
+      genMs,
+      solvedMasks: solvedArr,
+      currentMasks: curArr,
+      rootFace: safeRoot,
+      isUnique: solverRes.isUnique,
+      unknownRemaining: solverRes.unknownRemaining,
+      mutations,
+      solver: solverRes,
+      difficulty: diff
+    };
+
+    this.startTime = performance.now();
+    this.timerRunning = true;
+    this.onSearching(false, '');
+    this._buildVisuals();
+
+    if (this.telemetry) {
+      this.telemetry.startAttempt({
+        meshId: this.currentMeshId,
+        targetTier: 'Factory',
+        topo: this.topo,
+        game: this.game,
+        gfx: GFX
+      });
+    }
+
+    const res = this.refreshNetworkVisuals();
+    this.onLoaded({
+      meshId: this.currentMeshId,
+      preset: MESH_PRESETS[this.currentMeshId] || { id: this.currentMeshId, label: topo.presetLabel || this.currentMeshId },
+      topo: this.topo,
+      game: this.game,
+      matched: true,
+      attempts: 1
+    });
+    this._checkVictory(res);
+  }
+
+  _createMarkerGeometry(markerMeshId) {
+    const id = markerMeshId || 'octahedron';
+    if (id === 'octahedron') return { geo: new THREE.OctahedronGeometry(1, 0), scaleXY: 2.3, scaleZ: 3.0 };
+    if (id === 'crystal_tall') return { geo: new THREE.OctahedronGeometry(1, 0), scaleXY: 1.9, scaleZ: 4.4 };
+    if (id === 'sphere') return { geo: new THREE.SphereGeometry(1, 14, 10), scaleXY: 2.3, scaleZ: 2.3 };
+    if (id === 'cube') return { geo: new THREE.BoxGeometry(1.5, 1.5, 1.5), scaleXY: 2.0, scaleZ: 2.0 };
+    if (id === 'cone') {
+      const g = new THREE.ConeGeometry(1, 2.2, 10);
+      g.rotateX(Math.PI / 2);
+      return { geo: g, scaleXY: 2.2, scaleZ: 2.4 };
+    }
+    // Try building from any custom mesh or preset via topology.js
+    try {
+      const mTopo = buildTopologyByPreset(id);
+      const pos = [];
+      for (let f = 0; f < mTopo.N; f++) {
+        const fv = mTopo.faces[f];
+        if (fv.length < 3) continue;
+        const v0 = mTopo.vertices[fv[0]];
+        for (let k = 1; k < fv.length - 1; k++) {
+          const v1 = mTopo.vertices[fv[k]];
+          const v2 = mTopo.vertices[fv[k + 1]];
+          pos.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z);
+        }
+      }
+      if (pos.length >= 9) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.computeVertexNormals();
+        return { geo: g, scaleXY: 2.8, scaleZ: 2.8 };
+      }
+    } catch (_) {}
+    return { geo: new THREE.OctahedronGeometry(1, 0), scaleXY: 2.3, scaleZ: 3.0 };
+  }
+
+  _applyStartPointVisuals() {
+    const sp = this.startPointConfig;
+    if (!sp || !this.topo || !this.game || !this.tileData[this.game.rootFace]) return;
+    const rootT = this.tileData[this.game.rootFace];
+    const G = GFX.geometry;
+
+    // 1. Path color override
+    if (sp.pathColor) {
+      this.colors.pipePowered.set(sp.pathColor);
+    }
+
+    // 2. Marker mesh geometry
+    if (this.serverCrystalMesh) {
+      const { geo, scaleXY, scaleZ } = this._createMarkerGeometry(sp.markerMeshId);
+      if (this.serverCrystalMesh.geometry) this.serverCrystalMesh.geometry.dispose();
+      this.serverCrystalMesh.geometry = geo;
+      this.serverCrystalMesh.scale.set(
+        this.game.pipeRadius * scaleXY,
+        this.game.pipeRadius * scaleXY,
+        this.game.pipeRadius * scaleZ
+      );
+      this.serverCrystalMesh.position.copy(rootT.centroid)
+        .addScaledVector(rootT.normal, this.game.pipeLift + this.game.pipeRadius * G.serverLiftFactor);
+    }
+
+    // 3. Optional StartPoint tile indicator
+    if (this.startIndicatorMesh) {
+      this.sphereGroup.remove(this.startIndicatorMesh);
+      if (this.startIndicatorMesh.geometry) this.startIndicatorMesh.geometry.dispose();
+      if (this.startIndicatorMesh.material) this.startIndicatorMesh.material.dispose();
+      this.startIndicatorMesh = null;
+    }
+
+    const ind = sp.tileIndicator;
+    if (ind && ind.enabled) {
+      const indColor = this._hexToInt(ind.color || '#fbbf24');
+      const style = ind.style || 'ring';
+      const lift = this.game.pipeLift * 0.45;
+      const posArr = [];
+      const outerT = style === 'halo' ? 0.04 : 0.08;
+      const innerT = style === 'halo' ? 0.45 : (style === 'corners' ? 0.25 : 0.24);
+      const a0 = new THREE.Vector3(), a1 = new THREE.Vector3(), b0 = new THREE.Vector3(), b1 = new THREE.Vector3();
+
+      for (let k = 0; k < rootT.sides; k++) {
+        const v0 = rootT.verts[k];
+        const v1 = rootT.verts[(k + 1) % rootT.sides];
+        a0.copy(v0).lerp(rootT.centroid, outerT).addScaledVector(rootT.normal, lift);
+        a1.copy(v1).lerp(rootT.centroid, outerT).addScaledVector(rootT.normal, lift);
+        b0.copy(v0).lerp(rootT.centroid, innerT).addScaledVector(rootT.normal, lift);
+        b1.copy(v1).lerp(rootT.centroid, innerT).addScaledVector(rootT.normal, lift);
+        if (style === 'corners') {
+          const midA = a0.clone().lerp(a1, 0.32);
+          posArr.push(a0.x, a0.y, a0.z, midA.x, midA.y, midA.z, b0.x, b0.y, b0.z);
+        } else {
+          posArr.push(
+            a0.x, a0.y, a0.z, a1.x, a1.y, a1.z, b1.x, b1.y, b1.z,
+            a0.x, a0.y, a0.z, b1.x, b1.y, b1.z, b0.x, b0.y, b0.z
+          );
+        }
+      }
+      const indGeo = new THREE.BufferGeometry();
+      indGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      const indMat = new THREE.MeshBasicMaterial({
+        color: indColor,
+        transparent: true,
+        opacity: style === 'halo' ? 0.35 : 0.85,
+        side: THREE.DoubleSide
+      });
+      this.startIndicatorMesh = new THREE.Mesh(indGeo, indMat);
+      this.sphereGroup.add(this.startIndicatorMesh);
+    }
+  }
+
+  applyStartPoint(startPoint) {
+    this.startPointConfig = startPoint || null;
+    if (this.topo && this.game) {
+      this._applyStartPointVisuals();
+      this.refreshNetworkVisuals();
+    }
   }
 
   _hexToInt(val) {

@@ -1,0 +1,49 @@
+{
+  "id": "geo_180_standard",
+  "kind": "levelFactory",
+  "title": "Geodesic 180 \u00b7 Standard Factory",
+  "meshId": "geo_180",
+  "gameField": "all",
+  "startPoint": {
+    "strategy": "tree_center",
+    "faceId": 0,
+    "markerMeshId": "octahedron",
+    "pathColor": "#38bdf8",
+    "tileIndicator": {
+      "enabled": true,
+      "style": "ring",
+      "color": "#fbbf24"
+    }
+  },
+  "treeGenerator": {
+    "id": "biased_growing_tree",
+    "params": {
+      "dfsBias": 0.8,
+      "deg2Penalty": 0.7,
+      "maxIter": 150,
+      "mutateWorseProb": 0.1,
+      "scrambleAwayProb": 0.85,
+      "targetTier": "Any",
+      "seed": ""
+    }
+  },
+  "verifier": {
+    "id": "dsu_uniqueness_1ply",
+    "params": {
+      "useLookahead": true,
+      "requireUnique": true,
+      "requireConnected": true,
+      "allowLoops": false
+    }
+  },
+  "runtime": {
+    "id": "net3_standard_runtime",
+    "params": {
+      "theme": "cyber_slate",
+      "shakeup": "standard_full",
+      "diveAnim": "dramatic_dive",
+      "endAnim": "power_wave_spin",
+      "logger": "campaign_full"
+    }
+  }
+}

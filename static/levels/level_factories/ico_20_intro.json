@@ -1,0 +1,49 @@
+{
+  "id": "ico_20_intro",
+  "kind": "levelFactory",
+  "title": "Icosahedron 20 \u00b7 Intro Factory",
+  "meshId": "ico_20",
+  "gameField": "all",
+  "startPoint": {
+    "strategy": "tree_center",
+    "faceId": 0,
+    "markerMeshId": "crystal_tall",
+    "pathColor": "#34d399",
+    "tileIndicator": {
+      "enabled": true,
+      "style": "halo",
+      "color": "#34d399"
+    }
+  },
+  "treeGenerator": {
+    "id": "biased_growing_tree",
+    "params": {
+      "dfsBias": 0.6,
+      "deg2Penalty": 0.5,
+      "maxIter": 150,
+      "mutateWorseProb": 0.1,
+      "scrambleAwayProb": 0.75,
+      "targetTier": "Easy",
+      "seed": "0x00001c02"
+    }
+  },
+  "verifier": {
+    "id": "dsu_uniqueness_1ply",
+    "params": {
+      "useLookahead": true,
+      "requireUnique": true,
+      "requireConnected": true,
+      "allowLoops": false
+    }
+  },
+  "runtime": {
+    "id": "net3_standard_runtime",
+    "params": {
+      "theme": "emerald_matrix",
+      "shakeup": "gentle_intro",
+      "diveAnim": "unscramble_reveal",
+      "endAnim": "power_wave_spin",
+      "logger": "campaign_full"
+    }
+  }
+}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Net3 — Level Editor &amp; Mesh Sandbox</title>
+  <title>Net3 — LevelFactoryEditor</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
           onerror="var s=document.createElement('script');s.src='https://unpkg.com/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
@@ -13,39 +13,72 @@
   <style>
     #editor-shell { display: flex; width: 100vw; height: 100vh; overflow: hidden; }
     #editor-sidebar {
-      width: 330px; min-width: 290px; height: 100%; overflow-y: auto;
-      background: rgba(13, 17, 23, 0.96);
+      width: 360px; min-width: 310px; height: 100%; overflow-y: auto;
+      background: rgba(13, 17, 24, 0.97);
       border-right: 1px solid rgba(148, 163, 184, 0.16);
       z-index: 20;
     }
     #editor-viewport { position: relative; flex: 1; height: 100%; overflow: hidden; }
     #canvas-container { position: absolute; inset: 0; }
-    input, select, textarea { user-select: text; -webkit-user-select: text; }
+    input, select, textarea { user-select: text !important; -webkit-user-select: text !important; }
+    .lf-card {
+      background: rgba(18, 24, 36, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 12px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .lf-sec-title {
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: #94a3b8;
+      display: flex; align-items: center; justify-content: space-between;
+    }
   </style>
 </head>
 <body>
   <div id="editor-shell">
-    <!-- Left Editor Sidebar -->
-    <aside id="editor-sidebar" class="p-4 flex flex-col gap-4 text-xs">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+    <!-- Left LevelFactoryEditor Sidebar -->
+    <aside id="editor-sidebar" class="p-3.5 flex flex-col gap-3 text-xs">
+      <!-- Header & Nav -->
+      <div class="flex items-center justify-between pb-2.5 border-b border-slate-800">
         <div class="flex items-center gap-2">
           <span class="w-2.5 h-2.5 rounded-full bg-violet-400 shadow-[0_0_10px_#a78bfa]"></span>
-          <h1 class="text-sm font-bold tracking-wider uppercase text-slate-100">Net3 Editor</h1>
+          <h1 class="text-sm font-bold tracking-wider uppercase text-slate-100">LevelFactory</h1>
         </div>
-        <div class="flex gap-1.5">
-          <button id="btn-ed-meshes-menu" class="btn-hud px-2 py-1 rounded-md text-[11px] text-sky-300" title="Open Meshes Menu (browse, create, delete unused)">Meshes</button>
-          <a href="./mesh_editor.html" class="btn-hud px-2 py-1 rounded-md text-[11px] text-emerald-300" title="Open Detached Mesh Studio">Mesh Studio</a>
-          <button id="btn-ed-theme" class="btn-hud px-2 py-1 rounded-md text-[11px] text-amber-300" title="Customize colors &amp; materials">Theme</button>
-          <a href="./index.html" class="btn-hud px-2.5 py-1 rounded-md text-[11px] text-sky-300">Runtime</a>
-          <a href="./telemetry.html" class="btn-hud px-2.5 py-1 rounded-md text-[11px] text-emerald-300">Telemetry</a>
+        <div class="flex flex-wrap gap-1">
+          <button id="btn-ed-meshes-menu" class="btn-hud px-2 py-1 rounded-md text-[10px] text-sky-300" title="Browse &amp; manage meshes">Meshes</button>
+          <a href="./mesh_editor.html" class="btn-hud px-2 py-1 rounded-md text-[10px] text-emerald-300" title="Open Detached Mesh Studio">Studio</a>
+          <button id="btn-ed-theme" class="btn-hud px-2 py-1 rounded-md text-[10px] text-amber-300" title="Customize theme colors">Theme</button>
+          <a href="./index.html" class="btn-hud px-2 py-1 rounded-md text-[10px] text-slate-200">Runtime</a>
         </div>
       </div>
 
-      <!-- Mesh & Generation -->
-      <section class="flex flex-col gap-2.5">
-        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">1. Mesh &amp; Generator</div>
+      <!-- Factory Document Selector -->
+      <section class="lf-card">
+        <div class="lf-sec-title">
+          <span>0. Factory Document</span>
+          <div class="flex gap-1">
+            <button id="btn-lf-new" class="btn-hud px-2 py-0.5 rounded text-[10px]">New</button>
+            <button id="btn-lf-save" class="btn-hud px-2 py-0.5 rounded text-[10px] text-emerald-300">Save</button>
+          </div>
+        </div>
+        <select id="lf-select" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none text-[11px]"></select>
+        <div class="grid grid-cols-2 gap-1.5">
+          <input id="lf-id" type="text" placeholder="factory_id" class="btn-hud mono px-2 py-1 rounded-lg outline-none text-[11px] text-violet-300" />
+          <input id="lf-title" type="text" placeholder="Factory Title" class="btn-hud px-2 py-1 rounded-lg outline-none text-[11px]" />
+        </div>
+      </section>
+
+      <!-- 1. Mesh & NamedSet GameField -->
+      <section class="lf-card">
+        <div class="lf-sec-title">
+          <span>1. Mesh &amp; GameField</span>
+          <span id="lf-field-meta" class="mono text-[10px] text-sky-300">—</span>
+        </div>
         <label class="flex flex-col gap-1">
-          <span class="text-slate-400">Mesh Preset</span>
+          <span class="text-slate-400 text-[10px]">Mesh</span>
           <select id="ed-mesh" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none">
             <optgroup label="Polyhedra &amp; Geodesics">
               <option value="dodec_12">Dodecahedron (12 pent)</option>
@@ -83,65 +116,116 @@
             </optgroup>
           </select>
         </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-400 text-[10px]">GameField (NamedSet from Mesh)</span>
+          <select id="lf-gamefield" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none mono text-[11px]">
+            <option value="all">all</option>
+          </select>
+        </label>
+      </section>
 
-        <div class="grid grid-cols-2 gap-2">
+      <!-- 2. StartPoint -->
+      <section class="lf-card">
+        <div class="lf-sec-title">
+          <span>2. StartPoint</span>
+          <span id="lf-sp-face-readout" class="mono text-[10px] text-amber-300">face #0</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
           <label class="flex flex-col gap-1">
-            <span class="text-slate-400">Target Tier</span>
-            <select id="ed-tier" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none">
-              <option value="Any">Any</option>
-              <option value="Easy">Easy</option>
-              <option value="Medium">Medium</option>
-              <option value="Hard">Hard</option>
-              <option value="Brutal">Brutal</option>
+            <span class="text-slate-400 text-[10px]">Placement</span>
+            <select id="lf-sp-strategy" class="btn-hud px-2 py-1 rounded-lg outline-none text-[11px]">
+              <option value="tree_center">Tree Center</option>
+              <option value="fixed_face">Fixed Face ID</option>
             </select>
           </label>
           <label class="flex flex-col gap-1">
-            <span class="text-slate-400">Seed (hex/text)</span>
-            <input id="ed-seed" type="text" placeholder="random" class="btn-hud mono px-2.5 py-1.5 rounded-lg outline-none text-sky-300" />
+            <span class="text-slate-400 text-[10px]">Face ID</span>
+            <input id="lf-sp-face" type="number" min="0" value="0" class="btn-hud mono px-2 py-1 rounded-lg outline-none text-[11px]" disabled />
           </label>
         </div>
 
-        <div class="grid grid-cols-2 gap-2">
-          <button id="btn-ed-gen" class="btn-hud py-2 rounded-lg font-semibold text-sky-300">Reroll Seed</button>
-          <button id="btn-ed-apply-seed" class="btn-hud py-2 rounded-lg font-semibold">Load Seed</button>
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-400 text-[10px]">Marker Mesh ID</span>
+          <select id="lf-sp-marker" class="btn-hud px-2 py-1.5 rounded-lg outline-none text-[11px]"></select>
+        </label>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <label class="flex items-center justify-between gap-1.5 bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1 cursor-pointer">
+            <span class="text-[11px] text-slate-300">Path Color</span>
+            <input id="lf-sp-color" type="color" value="#38bdf8" class="w-5 h-5 bg-transparent border-0 cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between gap-1.5 bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1 cursor-pointer">
+            <span class="text-[11px] text-slate-300">Tile Indicator</span>
+            <input id="lf-sp-ind-en" type="checkbox" checked class="accent-amber-400" />
+          </label>
+        </div>
+
+        <div id="lf-sp-ind-row" class="grid grid-cols-2 gap-1.5">
+          <select id="lf-sp-ind-style" class="btn-hud px-2 py-1 rounded-lg outline-none text-[11px]">
+            <option value="ring">Indicator: Ring</option>
+            <option value="halo">Indicator: Halo</option>
+            <option value="corners">Indicator: Corners</option>
+          </select>
+          <label class="flex items-center justify-between gap-1.5 bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1 cursor-pointer">
+            <span class="text-[11px] text-slate-300">Ind. Color</span>
+            <input id="lf-sp-ind-color" type="color" value="#fbbf24" class="w-5 h-5 bg-transparent border-0 cursor-pointer" />
+          </label>
         </div>
       </section>
 
-      <!-- Solver & Difficulty Inspector -->
-      <section class="bg-slate-900/70 border border-slate-800 rounded-xl p-3 flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">2. Solver Inspector</span>
-          <span id="ed-unique" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Unique ✓</span>
+      <!-- 3. TreeGenerator -->
+      <section class="lf-card">
+        <div class="lf-sec-title"><span>3. TreeGenerator</span></div>
+        <select id="lf-gen-id" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none text-[11px]"></select>
+        <div id="lf-gen-params" class="grid grid-cols-2 gap-1.5"></div>
+      </section>
+
+      <!-- 4. Verifier -->
+      <section class="lf-card">
+        <div class="lf-sec-title">
+          <span>4. Verifier</span>
+          <span id="ed-unique" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">PASS ✓</span>
         </div>
-        <div class="flex items-center justify-between">
+        <select id="lf-ver-id" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none text-[11px]"></select>
+        <div id="lf-ver-params" class="grid grid-cols-2 gap-1.5"></div>
+        <div class="flex items-center justify-between pt-1 border-t border-slate-800/80">
           <span class="text-slate-400">Difficulty</span>
           <span id="ed-diff" class="mono font-semibold text-sky-300">—</span>
         </div>
-        <div id="ed-solver-grid" class="grid grid-cols-2 gap-x-3 gap-y-1 mono text-[11px] text-slate-300 pt-1 border-t border-slate-800/80"></div>
-        <div class="flex gap-1.5 pt-2">
-          <button id="btn-ed-reveal" class="btn-hud flex-1 py-1.5 rounded-lg text-[11px] text-amber-300">Show Solved</button>
-          <button id="btn-ed-find" class="btn-hud flex-1 py-1.5 rounded-lg text-[11px] text-sky-300">Find Unpow</button>
-        </div>
+        <div id="ed-solver-grid" class="grid grid-cols-2 gap-x-3 gap-y-1 mono text-[10px] text-slate-300"></div>
+        <div id="lf-ver-issues" class="hidden text-[10px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg p-1.5"></div>
       </section>
 
-      <!-- Level Spec Export / Launch -->
-      <section class="flex flex-col gap-2">
-        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">3. Custom Trees &amp; Level Spec</div>
-        <div class="grid grid-cols-3 gap-1.5">
-          <button id="btn-ed-critter-a" class="btn-hud py-1.5 rounded-lg text-[10px] text-emerald-300" title="Load 20-face Critter Option A (Arms + Tail) on Icosahedron">Critter A (20)</button>
-          <button id="btn-ed-critter-b" class="btn-hud py-1.5 rounded-lg text-[10px] text-emerald-300" title="Load 20-face Critter Option B (Pelvis Fork) on Icosahedron">Critter B (20)</button>
-          <button id="btn-ed-critter-3" class="btn-hud py-1.5 rounded-lg text-[10px] text-amber-300" title="Load 3 symmetric critters holding hands (2 handshakes, 2 loose hands) on Pentakis Dodecahedron (60)">3-Critter (60)</button>
+      <!-- 5. Runtime -->
+      <section class="lf-card">
+        <div class="lf-sec-title"><span>5. Runtime</span></div>
+        <select id="lf-rt-id" class="btn-hud px-2.5 py-1.5 rounded-lg outline-none text-[11px]"></select>
+        <div id="lf-rt-params" class="grid grid-cols-2 gap-1.5"></div>
+      </section>
+
+      <!-- 6. Build, Preview & Export -->
+      <section class="lf-card">
+        <div class="lf-sec-title"><span>6. Build &amp; Launch</span></div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-lf-build" class="py-2 rounded-lg font-semibold bg-violet-500 hover:bg-violet-400 text-slate-950 transition-colors">⚡ Build Level</button>
+          <button id="btn-lf-reroll" class="btn-hud py-2 rounded-lg font-semibold text-sky-300">↻ Reroll Seed</button>
         </div>
-        <input id="ed-title" type="text" placeholder="Custom level title..." class="btn-hud px-2.5 py-1.5 rounded-lg outline-none" />
-        <textarea id="ed-json" rows="6" class="btn-hud mono text-[10px] p-2 rounded-lg outline-none text-slate-300 resize-y" placeholder="Paste level JSON with seed, solvedMasks, or edges..."></textarea>
-        <div class="grid grid-cols-3 gap-1.5">
-          <button id="btn-ed-import" class="btn-hud py-1.5 rounded-lg font-medium text-violet-300">Import JSON</button>
-          <button id="btn-ed-copy" class="btn-hud py-1.5 rounded-lg font-medium">Copy JSON</button>
-          <button id="btn-ed-download" class="btn-hud py-1.5 rounded-lg font-medium">Save .json</button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-ed-reveal" class="btn-hud py-1.5 rounded-lg text-[11px] text-amber-300">Show Solved</button>
+          <button id="btn-ed-find" class="btn-hud py-1.5 rounded-lg text-[11px] text-sky-300">Find Unpow</button>
         </div>
         <button id="btn-ed-play" class="w-full py-2.5 rounded-xl font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors">
-          Play in Runtime →
+          Launch in Runtime →
         </button>
+
+        <details class="pt-1 border-t border-slate-800/80">
+          <summary class="cursor-pointer text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Factory JSON</summary>
+          <textarea id="ed-json" rows="6" class="btn-hud mono text-[10px] p-2 rounded-lg outline-none text-slate-300 resize-y w-full mt-1.5"></textarea>
+          <div class="grid grid-cols-2 gap-1.5 mt-1.5">
+            <button id="btn-ed-import" class="btn-hud py-1 rounded-lg text-[10px] text-violet-300">Import JSON</button>
+            <button id="btn-ed-copy" class="btn-hud py-1 rounded-lg text-[10px]">Copy JSON</button>
+          </div>
+        </details>
       </section>
 
       <div class="mt-auto pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500 mono">
@@ -154,7 +238,7 @@
     <main id="editor-viewport">
       <div id="canvas-container"></div>
 
-      <!-- Floating Theme & Style Dialog (non-blocking so 3D viewport stays interactive) -->
+      <!-- Floating Theme & Style Dialog -->
       <div id="theme-dialog" class="hidden fixed top-4 right-4 z-40 w-80 max-h-[calc(100vh-2rem)] overflow-y-auto hud-panel rounded-2xl p-4 text-xs flex flex-col gap-3 border border-amber-400/25">
         <div class="flex items-center justify-between pb-2 border-b border-slate-700/60">
           <div class="flex items-center gap-2">
@@ -202,7 +286,7 @@
 
       <div id="gen-status" class="hidden fixed top-4 right-4 z-30 hud-panel rounded-lg px-3 py-1.5 text-[11px] mono text-sky-300 flex items-center gap-2">
         <span class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
-        <span id="gen-status-text">Searching...</span>
+        <span id="gen-status-text">Building level...</span>
       </div>
       <div id="toast" class="fixed bottom-5 right-5 z-30 pointer-events-none opacity-0 transition-opacity duration-200 hud-panel rounded-lg px-3.5 py-2 text-xs text-slate-200"></div>
     </main>

@@ -1,15 +1,47 @@
-// Net3 Level Editor & Mesh Sandbox (telemetry disabled to keep gameplay logs clean).
+// Net3 LevelFactoryEditor — authors, verifies, saves, and runs LevelFactory specs.
 import { Net3Engine } from './engine.js';
-import { buildTopologyByPreset } from './topology.js';
-import { mountMeshEditor } from './mesh_editor.js';
-import { mountMeshesMenu } from './meshes_menu.js';
+import {
+  STARTPOINT_MARKERS,
+  TREE_GENERATORS,
+  VERIFIERS,
+  RUNTIMES,
+  getDefaultParams
+} from './factory_registries.js';
+import {
+  createDefaultFactorySpec,
+  resolveMeshAndNamedSets,
+  buildLevelFromFactory
+} from './level_factory.js';
 import { loadResolvedLevel, connectLivePreview } from './level_runner.js';
 import { mountAiChat } from './ai_chat.js';
+import { mountMeshesMenu } from './meshes_menu.js';
 
+// --- DOM Refs ---
+const elLfSelect = document.getElementById('lf-select');
+const elLfId = document.getElementById('lf-id');
+const elLfTitle = document.getElementById('lf-title');
 const elMesh = document.getElementById('ed-mesh');
-const elTier = document.getElementById('ed-tier');
-const elSeed = document.getElementById('ed-seed');
-const elTitle = document.getElementById('ed-title');
+const elGameField = document.getElementById('lf-gamefield');
+const elFieldMeta = document.getElementById('lf-field-meta');
+
+const elSpStrategy = document.getElementById('lf-sp-strategy');
+const elSpFace = document.getElementById('lf-sp-face');
+const elSpFaceReadout = document.getElementById('lf-sp-face-readout');
+const elSpMarker = document.getElementById('lf-sp-marker');
+const elSpColor = document.getElementById('lf-sp-color');
+const elSpIndEn = document.getElementById('lf-sp-ind-en');
+const elSpIndRow = document.getElementById('lf-sp-ind-row');
+const elSpIndStyle = document.getElementById('lf-sp-ind-style');
+const elSpIndColor = document.getElementById('lf-sp-ind-color');
+
+const elGenId = document.getElementById('lf-gen-id');
+const elGenParams = document.getElementById('lf-gen-params');
+const elVerId = document.getElementById('lf-ver-id');
+const elVerParams = document.getElementById('lf-ver-params');
+const elVerIssues = document.getElementById('lf-ver-issues');
+const elRtId = document.getElementById('lf-rt-id');
+const elRtParams = document.getElementById('lf-rt-params');
+
 const elUnique = document.getElementById('ed-unique');
 const elDiff = document.getElementById('ed-diff');
 const elSolverGrid = document.getElementById('ed-solver-grid');
@@ -19,6 +51,7 @@ const elDraws = document.getElementById('ed-draws');
 const elGenStatus = document.getElementById('gen-status');
 const elGenStatusText = document.getElementById('gen-status-text');
 const elToast = document.getElementById('toast');
+
 const elThemeDialog = document.getElementById('theme-dialog');
 const elThemeColorGrid = document.getElementById('theme-color-grid');
 const elTileRough = document.getElementById('th-tile-rough');
@@ -26,8 +59,38 @@ const elTileRoughVal = document.getElementById('th-tile-rough-val');
 const elPipeRough = document.getElementById('th-pipe-rough');
 const elPipeRoughVal = document.getElementById('th-pipe-rough-val');
 
+let toastTimer = null;
+function showToast(msg) {
+  elToast.textContent = msg;
+  elToast.classList.remove('opacity-0');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => elToast.classList.add('opacity-0'), 2400);
+}
+
+// --- Active Factory State ---
+let factorySpec = createDefaultFactorySpec({ id: 'geo_180_standard', title: 'Geodesic 180 · Standard Factory' });
+let lastBuilt = null;
+let customMeshList = [];
+const objectRefCache = { themes: [], shakeups: [], dive_anims: [], end_anims: [], loggers: [] };
+
+// --- Engine ---
+const engine = new Net3Engine({
+  container: document.getElementById('canvas-container'),
+  telemetry: null,
+  onToast: showToast,
+  onDrawCalls: (calls) => { elDraws.textContent = `Draws: ${calls}`; },
+  onSearching: (active, text) => {
+    elGenStatus.classList.toggle('hidden', !active);
+    if (text) elGenStatusText.textContent = text;
+  },
+  onStats: ({ poweredCount, totalFaces }) => {
+    elPowered.textContent = `Pow: ${poweredCount}/${totalFaces}`;
+  }
+});
+
+// --- Theme Dialog ---
 const THEME_PRESETS = {
-  cyber: null, // restores GFX defaults
+  cyber: null,
   blueprint: {
     colors: {
       bg: '#081226', innerCore: '#040a17',
@@ -75,18 +138,10 @@ const THEME_PRESETS = {
 };
 
 const COLOR_FIELDS = [
-  ['bg', 'Background'],
-  ['innerCore', 'Inner Seam'],
-  ['tileUnpowered', 'Tile Off'],
-  ['tilePowered', 'Tile On'],
-  ['tileLocked', 'Tile Locked'],
-  ['pipeUnpowered', 'Pipe Off'],
-  ['pipePowered', 'Pipe On'],
-  ['pipeLoop', 'Loop Alert'],
-  ['corePowered', 'Puck Core'],
-  ['serverCore', 'Server'],
-  ['lockDot', 'Lock Dot'],
-  ['hexBtnIdle', 'Hex Button']
+  ['bg', 'Background'], ['innerCore', 'Inner Seam'], ['tileUnpowered', 'Tile Off'],
+  ['tilePowered', 'Tile On'], ['tileLocked', 'Tile Locked'], ['pipeUnpowered', 'Pipe Off'],
+  ['pipePowered', 'Pipe On'], ['pipeLoop', 'Loop Alert'], ['corePowered', 'Puck Core'],
+  ['serverCore', 'Server'], ['lockDot', 'Lock Dot'], ['hexBtnIdle', 'Hex Button']
 ];
 
 const colorInputs = {};
@@ -97,7 +152,11 @@ for (const [key, label] of COLOR_FIELDS) {
   const inp = wrap.querySelector('input');
   inp.addEventListener('input', () => {
     engine.applyTheme({ colors: { [key]: inp.value } });
-    refreshSpecJson();
+    if (key === 'pipePowered') {
+      elSpColor.value = inp.value;
+      factorySpec.startPoint.pathColor = inp.value;
+      refreshFactoryJson();
+    }
   });
   colorInputs[key] = inp;
   elThemeColorGrid.appendChild(wrap);
@@ -118,15 +177,12 @@ elTileRough.addEventListener('input', () => {
   const v = parseFloat(elTileRough.value);
   elTileRoughVal.textContent = v.toFixed(2);
   engine.applyTheme({ materials: { tileRoughness: v } });
-  refreshSpecJson();
 });
 elPipeRough.addEventListener('input', () => {
   const v = parseFloat(elPipeRough.value);
   elPipeRoughVal.textContent = v.toFixed(2);
   engine.applyTheme({ materials: { pipeRoughness: v } });
-  refreshSpecJson();
 });
-
 document.getElementById('btn-ed-theme').addEventListener('click', () => {
   syncThemeDialogInputs();
   elThemeDialog.classList.toggle('hidden');
@@ -136,515 +192,452 @@ document.getElementById('btn-theme-done').addEventListener('click', () => elThem
 document.getElementById('btn-theme-reset').addEventListener('click', () => {
   engine.applyTheme(null);
   syncThemeDialogInputs();
-  refreshSpecJson();
-  showToast('Theme reset to default');
+  showToast('Theme reset');
 });
 document.querySelectorAll('#theme-presets button[data-preset]').forEach(btn => {
   btn.addEventListener('click', () => {
-    const preset = THEME_PRESETS[btn.dataset.preset];
-    engine.applyTheme(preset);
+    engine.applyTheme(THEME_PRESETS[btn.dataset.preset]);
     syncThemeDialogInputs();
-    refreshSpecJson();
-    showToast(`Applied ${btn.textContent} theme`);
   });
 });
 
-let toastTimer = null;
-function showToast(msg) {
-  elToast.textContent = msg;
-  elToast.classList.remove('opacity-0');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => elToast.classList.add('opacity-0'), 2200);
+// --- Dynamic Param Schema Renderer ---
+function renderParamForm(container, schema, values, onChange) {
+  container.innerHTML = '';
+  if (!schema || schema.length === 0) {
+    container.innerHTML = '<div class="col-span-2 text-[10px] text-slate-500 italic">No configurable parameters.</div>';
+    return;
+  }
+  for (const field of schema) {
+    const val = values[field.key] !== undefined ? values[field.key] : field.default;
+    const wrap = document.createElement('label');
+    wrap.className = field.type === 'checkbox'
+      ? 'col-span-2 flex items-center justify-between gap-2 bg-slate-900/60 border border-slate-800 rounded-lg px-2 py-1 cursor-pointer'
+      : 'flex flex-col gap-0.5';
+
+    if (field.type === 'checkbox') {
+      wrap.innerHTML = `<span class="text-[11px] text-slate-300">${field.label}</span><input type="checkbox" class="accent-sky-400" ${val ? 'checked' : ''} />`;
+      wrap.querySelector('input').addEventListener('change', (e) => {
+        values[field.key] = e.target.checked;
+        onChange();
+      });
+    } else if (field.type === 'select' || field.type === 'object_ref') {
+      const span = document.createElement('span');
+      span.className = 'text-[10px] text-slate-400';
+      span.textContent = field.label;
+      const sel = document.createElement('select');
+      sel.className = 'btn-hud px-2 py-1 rounded-lg outline-none text-[11px]';
+      const opts = field.type === 'select'
+        ? field.options.map(o => ({ id: o, label: o }))
+        : (objectRefCache[field.kind] && objectRefCache[field.kind].length
+            ? objectRefCache[field.kind].map(it => ({ id: it.id, label: it.id }))
+            : [{ id: field.default, label: field.default }]);
+      for (const o of opts) {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.label;
+        sel.appendChild(opt);
+      }
+      if (!opts.some(o => o.id === val) && val) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        sel.appendChild(opt);
+      }
+      sel.value = val;
+      sel.addEventListener('change', () => {
+        values[field.key] = sel.value;
+        onChange();
+      });
+      wrap.appendChild(span);
+      wrap.appendChild(sel);
+    } else {
+      const span = document.createElement('span');
+      span.className = 'text-[10px] text-slate-400';
+      span.textContent = field.label;
+      const inp = document.createElement('input');
+      inp.type = field.type === 'number' ? 'number' : 'text';
+      if (field.min !== undefined) inp.min = String(field.min);
+      if (field.max !== undefined) inp.max = String(field.max);
+      if (field.step !== undefined) inp.step = String(field.step);
+      inp.className = 'btn-hud mono px-2 py-1 rounded-lg outline-none text-[11px]';
+      inp.value = val ?? '';
+      inp.addEventListener('change', () => {
+        values[field.key] = field.type === 'number' ? parseFloat(inp.value) : inp.value.trim();
+        onChange();
+      });
+      wrap.appendChild(span);
+      wrap.appendChild(inp);
+    }
+    container.appendChild(wrap);
+  }
 }
 
-const engine = new Net3Engine({
-  container: document.getElementById('canvas-container'),
-  telemetry: null, // Sandbox testing never pollutes player telemetry
-  onToast: showToast,
-  onDrawCalls: (calls) => { elDraws.textContent = `Draws: ${calls}`; },
-  onSearching: (active, text) => {
-    elGenStatus.classList.toggle('hidden', !active);
-    if (text) elGenStatusText.textContent = text;
-  },
-  onStats: ({ poweredCount, totalFaces }) => {
-    elPowered.textContent = `Pow: ${poweredCount}/${totalFaces}`;
-  },
-  onLoaded: ({ topo, game }) => {
-    elSeed.value = game.seed;
-    const d = game.difficulty;
-    const s = game.solver;
+// --- Populate Dropdowns ---
+function populateRegistrySelects() {
+  elGenId.innerHTML = Object.values(TREE_GENERATORS)
+    .map(g => `<option value="${g.id}">${g.label}</option>`).join('');
+  elVerId.innerHTML = Object.values(VERIFIERS)
+    .map(v => `<option value="${v.id}">${v.label}</option>`).join('');
+  elRtId.innerHTML = Object.values(RUNTIMES)
+    .map(r => `<option value="${r.id}">${r.label}</option>`).join('');
+}
+
+function populateMarkerMeshSelect(selectedId) {
+  const prev = selectedId || elSpMarker.value || 'octahedron';
+  let html = '<optgroup label="Built-in Markers">' +
+    Object.values(STARTPOINT_MARKERS).map(m => `<option value="${m.id}">${m.label}</option>`).join('') +
+    '</optgroup>';
+  if (customMeshList.length > 0) {
+    html += '<optgroup label="Custom Meshes (/api/meshes)">' +
+      customMeshList.map(m => `<option value="${m.id}">${m.title || m.id} (${m.id})</option>`).join('') +
+      '</optgroup>';
+  }
+  elSpMarker.innerHTML = html;
+  elSpMarker.value = Array.from(elSpMarker.options).some(o => o.value === prev) ? prev : 'octahedron';
+}
+
+async function refreshObjectRefCaches() {
+  await Promise.all(Object.keys(objectRefCache).map(async (kind) => {
+    try {
+      const r = await fetch(`/api/objects/${kind}`);
+      if (r.ok) {
+        const d = await r.json();
+        objectRefCache[kind] = d.items || [];
+      }
+    } catch (_) {}
+  }));
+}
+
+async function refreshFactoryList(selectId = null) {
+  try {
+    const r = await fetch('/api/objects/level_factories');
+    if (!r.ok) return;
+    const d = await r.json();
+    const items = d.items || [];
+    elLfSelect.innerHTML = `<option value="">-- Saved LevelFactories (${items.length}) --</option>` +
+      items.map(it => `<option value="${it.id}">${it.id} · ${it.title || it.id}</option>`).join('');
+    if (selectId && items.some(it => it.id === selectId)) elLfSelect.value = selectId;
+  } catch (_) {}
+}
+
+async function refreshGameFieldSelect(meshId, desiredField = 'all') {
+  try {
+    const { topo, namedSets } = await resolveMeshAndNamedSets(meshId);
+    const names = Object.keys(namedSets).filter(n => n !== 'none');
+    elGameField.innerHTML = '';
+    for (const name of names) {
+      const nodeSet = new Set(namedSets[name]);
+      let faceCount = 0;
+      for (let f = 0; f < topo.N; f++) {
+        if (topo.faces[f].every(vi => nodeSet.has(vi))) faceCount++;
+      }
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = `${name} (${namedSets[name].length} nodes → ${faceCount} polys)`;
+      elGameField.appendChild(opt);
+    }
+    elGameField.value = names.includes(desiredField) ? desiredField : 'all';
+    factorySpec.gameField = elGameField.value;
+    elFieldMeta.textContent = `${topo.N} total polys`;
+  } catch (err) {
+    elGameField.innerHTML = '<option value="all">all</option>';
+    elFieldMeta.textContent = 'mesh error';
+  }
+}
+
+function refreshFactoryJson() {
+  elJson.value = JSON.stringify(factorySpec, null, 2);
+}
+
+async function syncUIFromFactorySpec() {
+  elLfId.value = factorySpec.id || '';
+  elLfTitle.value = factorySpec.title || '';
+
+  if (Array.from(elMesh.options).some(o => o.value === factorySpec.meshId)) {
+    elMesh.value = factorySpec.meshId;
+  }
+  await refreshGameFieldSelect(factorySpec.meshId, factorySpec.gameField || 'all');
+
+  const sp = factorySpec.startPoint || {};
+  elSpStrategy.value = sp.strategy || 'tree_center';
+  elSpFace.value = String(sp.faceId ?? 0);
+  elSpFace.disabled = elSpStrategy.value !== 'fixed_face';
+  populateMarkerMeshSelect(sp.markerMeshId || 'octahedron');
+  elSpColor.value = sp.pathColor || '#38bdf8';
+  const ind = sp.tileIndicator || { enabled: true, style: 'ring', color: '#fbbf24' };
+  elSpIndEn.checked = ind.enabled !== false;
+  elSpIndStyle.value = ind.style || 'ring';
+  elSpIndColor.value = ind.color || '#fbbf24';
+  elSpIndRow.classList.toggle('opacity-40', !elSpIndEn.checked);
+
+  const genEntry = TREE_GENERATORS[factorySpec.treeGenerator?.id] || TREE_GENERATORS.biased_growing_tree;
+  elGenId.value = genEntry.id;
+  factorySpec.treeGenerator = {
+    id: genEntry.id,
+    params: { ...getDefaultParams(genEntry), ...(factorySpec.treeGenerator?.params || {}) }
+  };
+  renderParamForm(elGenParams, genEntry.paramSchema, factorySpec.treeGenerator.params, refreshFactoryJson);
+
+  const verEntry = VERIFIERS[factorySpec.verifier?.id] || VERIFIERS.dsu_uniqueness_1ply;
+  elVerId.value = verEntry.id;
+  factorySpec.verifier = {
+    id: verEntry.id,
+    params: { ...getDefaultParams(verEntry), ...(factorySpec.verifier?.params || {}) }
+  };
+  renderParamForm(elVerParams, verEntry.paramSchema, factorySpec.verifier.params, refreshFactoryJson);
+
+  const rtEntry = RUNTIMES[factorySpec.runtime?.id] || RUNTIMES.net3_standard_runtime;
+  elRtId.value = rtEntry.id;
+  factorySpec.runtime = {
+    id: rtEntry.id,
+    params: { ...getDefaultParams(rtEntry), ...(factorySpec.runtime?.params || {}) }
+  };
+  renderParamForm(elRtParams, rtEntry.paramSchema, factorySpec.runtime.params, refreshFactoryJson);
+
+  refreshFactoryJson();
+}
+
+// --- Execute Factory & Render in Viewport ---
+async function runFactoryBuild({ forceRandomSeed = false } = {}) {
+  elGenStatusText.textContent = 'Running LevelFactory...';
+  elGenStatus.classList.remove('hidden');
+  try {
+    const built = await buildLevelFromFactory(factorySpec, { forceRandomSeed });
+    lastBuilt = built;
+
+    // Load theme from Runtime params if available
+    const themeId = built.runtimeParams && built.runtimeParams.theme;
+    if (themeId) {
+      try {
+        const tr = await fetch(`/api/objects/themes/${encodeURIComponent(themeId)}`);
+        if (tr.ok) engine.applyTheme(await tr.json());
+      } catch (_) {}
+    }
+
+    engine.loadBuiltLevel({
+      meshId: built.meshId,
+      topo: built.topo,
+      solvedMasks: built.solvedMasks,
+      currentMasks: built.currentMasks,
+      rootFace: built.rootFace,
+      seed: built.seed,
+      solver: built.verification.solver,
+      difficulty: built.verification.difficulty,
+      mutations: built.mutations,
+      genMs: built.genMs,
+      startPoint: built.startPoint
+    });
+
+    // Update Verifier UI
+    const v = built.verification;
+    const d = v.difficulty;
+    const s = v.solver;
+    elSpFaceReadout.textContent = `face #${built.rootFace}`;
+    elFieldMeta.textContent = `${built.topo.N} field polys${built.isSubset ? ' (subset)' : ''}`;
     elDiff.textContent = `${d.tier} · ${d.score.toFixed(1)} (U:${d.components.U} P:${d.components.P} L:${d.components.L})`;
 
-    if (game.isUnique) {
-      elUnique.textContent = game.mutations > 0 ? `Unique ✓ (${game.mutations} mut)` : 'Unique ✓';
+    if (v.ok) {
+      elUnique.textContent = v.isUnique ? `PASS · Unique ✓` : `PASS ✓`;
       elUnique.className = 'mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+      elVerIssues.classList.add('hidden');
     } else {
-      elUnique.textContent = `Near-Unique (${game.unknownRemaining} unk)`;
-      elUnique.className = 'mono text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30';
+      elUnique.textContent = `FAIL (${v.issues.length})`;
+      elUnique.className = 'mono text-[10px] px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30';
+      elVerIssues.textContent = v.issues.join(' · ');
+      elVerIssues.classList.remove('hidden');
     }
 
     const sideHist = {};
-    for (let f = 0; f < topo.N; f++) {
-      const k = topo.faceSides[f];
-      sideHist[k] = (sideHist[k] || 0) + 1;
-    }
-    const polySummary = Object.entries(sideHist).map(([k, v]) => `${v}×${k}-gon`).join(', ');
+    for (let f = 0; f < built.topo.N; f++) sideHist[built.topo.faceSides[f]] = (sideHist[built.topo.faceSides[f]] || 0) + 1;
+    const polySummary = Object.entries(sideHist).map(([k, c]) => `${c}×${k}`).join(', ');
 
     elSolverGrid.innerHTML = `
-      <div><span class="text-slate-500">Faces:</span> ${topo.N}</div>
-      <div><span class="text-slate-500">Edges:</span> ${topo.M}</div>
+      <div><span class="text-slate-500">Field:</span> ${built.topo.N}f / ${built.topo.M}e</div>
+      <div><span class="text-slate-500">Seed:</span> ${built.seed}</div>
       <div class="col-span-2"><span class="text-slate-500">Polys:</span> ${polySummary}</div>
       <div><span class="text-slate-500">no_la_unk:</span> ${s.no_lookahead_unknowns}</div>
       <div><span class="text-slate-500">prop_pass:</span> ${s.prop_passes}</div>
       <div><span class="text-slate-500">la_checks:</span> ${s.lookahead_checks}</div>
-      <div><span class="text-slate-500">spec_pass:</span> ${s.spec_prop_passes}</div>
-      <div><span class="text-slate-500">gen_ms:</span> ${game.genMs}ms</div>
-      <div><span class="text-slate-500">hex_btns:</span> ${topo.hexVertices.length}</div>
+      <div><span class="text-slate-500">gen_ms:</span> ${built.genMs}ms</div>
     `;
-    refreshSpecJson();
+
+    syncThemeDialogInputs();
+    refreshFactoryJson();
+  } catch (err) {
+    showToast(`Factory error: ${err.message}`);
+  } finally {
+    elGenStatus.classList.add('hidden');
   }
+}
+
+// --- Event Listeners ---
+elLfId.addEventListener('input', () => {
+  factorySpec.id = elLfId.value.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'level_factory';
+  refreshFactoryJson();
+});
+elLfTitle.addEventListener('input', () => {
+  factorySpec.title = elLfTitle.value;
+  refreshFactoryJson();
 });
 
-function refreshSpecJson() {
-  const spec = engine.getLevelSpec(elTitle.value.trim());
-  if (spec) elJson.value = JSON.stringify(spec, null, 2);
-}
-
-function buildIcoCritterMasks(variant = 'A') {
-  const topo = buildTopologyByPreset('ico_20');
-  const { N, M, faceEdges, edgeFaces, faceAdj } = topo;
-
-  // BFS distance rings from chest = face 0: 1 + 3 + 6 + 6 + 3 + 1 = 20
-  const dist = new Int8Array(N).fill(-1);
-  const queue = [0];
-  dist[0] = 0;
-  for (let i = 0; i < queue.length; i++) {
-    const u = queue[i];
-    for (const v of faceAdj[u]) {
-      if (dist[v] === -1) {
-        dist[v] = dist[u] + 1;
-        queue.push(v);
-      }
-    }
-  }
-
-  const rings = [[], [], [], [], [], []];
-  for (let f = 0; f < N; f++) rings[dist[f]].push(f);
-
-  const treeEdges = new Uint8Array(M);
-  const connect = (u, v) => {
-    for (const e of faceEdges[u]) {
-      const other = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
-      if (other === v) { treeEdges[e] = 1; return true; }
-    }
-    return false;
-  };
-
-  // Ring 0 -> Ring 1: Chest connects to Head, Left Shoulder, Right Shoulder
-  const chest = rings[0][0];
-  for (const r1 of rings[1]) connect(chest, r1);
-
-  // Ring 1 -> Ring 2: All 3 shoulders/head are Y-junctions branching into all 6 Ring-2 limb bases
-  for (const r1 of rings[1]) {
-    for (const v of faceAdj[r1]) {
-      if (dist[v] === 2) connect(r1, v);
-    }
-  }
-
-  // Ring 2 -> Ring 3: Perfect matching along the alternating 12-cycle so all 6 limbs extend cleanly
-  const usedR3 = new Set();
-  for (const r2 of rings[2]) {
-    const cand = faceAdj[r2].filter(v => dist[v] === 3 && !usedR3.has(v));
-    if (cand.length > 0) {
-      connect(r2, cand[0]);
-      usedR3.add(cand[0]);
-    }
-  }
-
-  const r4List = rings[4];
-  const r5Antipode = rings[5][0];
-
-  if (variant === 'B') {
-    // Option B (Pelvis Fork): 1 leg steps into Ring 4 -> Ring 5 (Y-junction) -> forks into other 2 Ring-4 feet
-    const pelvisBase = r4List[0];
-    const legR3 = faceAdj[pelvisBase].find(v => dist[v] === 3);
-    connect(legR3, pelvisBase);
-    connect(pelvisBase, r5Antipode);
-    connect(r5Antipode, r4List[1]);
-    connect(r5Antipode, r4List[2]);
-  } else {
-    // Option A (Arms + Tail): 3 limbs step into all 3 Ring-4 faces, and 1 extends to Ring-5 tail
-    for (const r4 of r4List) {
-      const parentR3 = faceAdj[r4].find(v => dist[v] === 3);
-      connect(parentR3, r4);
-    }
-    connect(r4List[0], r5Antipode);
-  }
-
-  const solvedMasks = new Uint8Array(N);
-  for (let f = 0; f < N; f++) {
-    let m = 0;
-    const fe = faceEdges[f];
-    for (let k = 0; k < fe.length; k++) {
-      if (treeEdges[fe[k]]) m |= (1 << k);
-    }
-    solvedMasks[f] = m;
-  }
-  return { solvedMasks, rootFace: chest };
-}
-
-function loadCritterPreset(variant) {
-  elMesh.value = 'ico_20';
-  elTitle.value = variant === 'B' ? 'Ico Critter B (Pelvis Fork)' : 'Ico Critter A (Arms + Tail)';
-  const { solvedMasks, rootFace } = buildIcoCritterMasks(variant);
-  engine.loadCustomTree({
-    meshId: 'ico_20',
-    solvedMasks,
-    rootFace,
-    scramble: false, // Show the critter silhouette immediately; click Play in Runtime to scramble & play
-    seedLabel: `critter_${variant.toLowerCase()}`
-  });
-  showToast(`Loaded ${elTitle.value} — inspect uniqueness in Solver panel`);
-}
-
-document.getElementById('btn-ed-critter-a').addEventListener('click', () => loadCritterPreset('A'));
-document.getElementById('btn-ed-critter-b').addEventListener('click', () => loadCritterPreset('B'));
-
-function buildPentakis3CrittersMasks() {
-  const topo = buildTopologyByPreset('pentakis_60');
-  const { N, M, vertices, faces, faceEdges, edgeFaces, hexVertices } = topo;
-
-  // Compute normalized centroid for each of the 60 triangular faces
-  const cents = [];
-  for (let f = 0; f < N; f++) {
-    const fv = faces[f];
-    cents.push(
-      new THREE.Vector3().add(vertices[fv[0]]).add(vertices[fv[1]]).add(vertices[fv[2]]).normalize()
-    );
-  }
-
-  // Exact 3-fold rotational symmetry around any degree-6 dodecahedron vertex
-  const axis = vertices[hexVertices[0]].clone().normalize();
-  const rotQ = new THREE.Quaternion().setFromAxisAngle(axis, (2 * Math.PI) / 3);
-  const rot120 = new Int32Array(N);
-  const tmp = new THREE.Vector3();
-  for (let f = 0; f < N; f++) {
-    tmp.copy(cents[f]).applyQuaternion(rotQ);
-    let best = 0, bestDot = -2;
-    for (let g = 0; g < N; g++) {
-      const d = tmp.dot(cents[g]);
-      if (d > bestDot) { bestDot = d; best = g; }
-    }
-    rot120[f] = best;
-  }
-
-  // Faces 5*p..5*p+4 belong to pentagon p (p = 0..11)
-  const pentCents = [];
-  const rotPent = new Int32Array(12);
-  for (let p = 0; p < 12; p++) {
-    const c = new THREE.Vector3();
-    for (let k = 0; k < 5; k++) c.add(cents[p * 5 + k]);
-    pentCents.push(c.normalize());
-    rotPent[p] = Math.floor(rot120[p * 5] / 5);
-  }
-
-  // Build pentagon adjacency & bridge-edge lookup
-  const pentAdj = Array.from({ length: 12 }, () => new Set());
-  const pentBridge = new Map(); // "pA_pB" -> edgeId
-  for (let e = 0; e < M; e++) {
-    const [fA, fB] = edgeFaces[e];
-    const pA = Math.floor(fA / 5);
-    const pB = Math.floor(fB / 5);
-    if (pA !== pB) {
-      pentAdj[pA].add(pB);
-      pentAdj[pB].add(pA);
-      pentBridge.set(`${pA}_${pB}`, e);
-      pentBridge.set(`${pB}_${pA}`, e);
-    }
-  }
-
-  // Partition the 12 pentagons into 4 rings of 3 around the 3-fold axis:
-  // Ring 0 (North Cap), Ring 1 (North Belt), Ring 2 (South Belt), Ring 3 (South Cap)
-  const sortedP = Array.from({ length: 12 }, (_, p) => p)
-    .sort((a, b) => pentCents[b].dot(axis) - pentCents[a].dot(axis));
-  const capNSet = new Set(sortedP.slice(0, 3));
-  const capSSet = new Set(sortedP.slice(9, 12));
-
-  const beltNSet = new Set();
-  const beltSSet = new Set();
-  for (let p = 0; p < 12; p++) {
-    if (capNSet.has(p) || capSSet.has(p)) continue;
-    let adjN = 0;
-    for (const nb of pentAdj[p]) if (capNSet.has(nb)) adjN++;
-    if (adjN === 2) beltNSet.add(p);
-    else beltSSet.add(p);
-  }
-
-  // Pick 1 connected 4-pentagon sector: Head(capN0) - Chest(beltN0) - Torso(beltS0) - Legs(capS0)
-  const capN0 = sortedP[0];
-  const beltN0 = [...pentAdj[capN0]].find(p => beltNSet.has(p));
-  const beltS0 = [...pentAdj[capN0]].find(p => beltSSet.has(p) && pentAdj[beltN0].has(p));
-  const capS0 = [...pentAdj[beltS0]].find(p => capSSet.has(p));
-
-  const sec0Pents = [capN0, beltN0, beltS0, capS0];
-  const sec1Pents = new Set(sec0Pents.map(p => rotPent[p]));
-
-  const treeEdges = new Uint8Array(M);
-  const edgeLookup = (u, v) => {
-    for (const e of faceEdges[u]) {
-      const other = edgeFaces[e][0] === u ? edgeFaces[e][1] : edgeFaces[e][0];
-      if (other === v) return e;
-    }
-    return -1;
-  };
-
-  // Helper: turn pentagon p's 5-cycle into a spanning tree by cutting 1 internal edge
-  const addPentInternal = (p, cutLocalA) => {
-    for (let k = 0; k < 5; k++) {
-      if (k === cutLocalA) continue;
-      const e = edgeLookup(p * 5 + k, p * 5 + ((k + 1) % 5));
-      if (e !== -1) treeEdges[e] = 1;
-    }
-  };
-
-  // Connect the 3 inter-pentagon spine bridges inside Critter 0
-  const eHeadChest = pentBridge.get(`${capN0}_${beltN0}`);
-  const eChestTorso = pentBridge.get(`${beltN0}_${beltS0}`);
-  const eTorsoLegs = pentBridge.get(`${beltS0}_${capS0}`);
-  treeEdges[eHeadChest] = 1;
-  treeEdges[eChestTorso] = 1;
-  treeEdges[eTorsoLegs] = 1;
-
-  const localInPent = (edgeId, p) => {
-    const [fA, fB] = edgeFaces[edgeId];
-    return (Math.floor(fA / 5) === p ? fA : fB) % 5;
-  };
-
-  // Head (capN0) & Pelvis (capS0): cut opposite the bridge so entry triangle is a Y-junction -> 2 symmetric limbs!
-  addPentInternal(capN0, (localInPent(eHeadChest, capN0) + 2) % 5);
-  addPentInternal(capS0, (localInPent(eTorsoLegs, capS0) + 2) % 5);
-  // Chest (beltN0) & Torso (beltS0): cut away from spine bridges so arms extend toward neighbor sectors
-  addPentInternal(beltN0, (localInPent(eHeadChest, beltN0) + 2) % 5);
-  addPentInternal(beltS0, (localInPent(eTorsoLegs, beltS0) + 2) % 5);
-
-  // Replicate Critter 0's 19 edges by +120 deg and +240 deg to build Critter 1 and Critter 2 (57 edges)
-  const critter0Edges = [];
-  for (let e = 0; e < M; e++) if (treeEdges[e]) critter0Edges.push(e);
-
-  for (const e of critter0Edges) {
-    const [u, v] = edgeFaces[e];
-    const u1 = rot120[u], v1 = rot120[v];
-    const u2 = rot120[u1], v2 = rot120[v1];
-    treeEdges[edgeLookup(u1, v1)] = 1;
-    treeEdges[edgeLookup(u2, v2)] = 1;
-  }
-
-  // Find a handshake edge connecting an arm tip of Critter 0 (in beltN0/beltS0) to Critter 1
-  const deg0 = new Uint8Array(N);
-  for (let e = 0; e < M; e++) {
-    if (!treeEdges[e]) continue;
-    deg0[edgeFaces[e][0]]++;
-    deg0[edgeFaces[e][1]]++;
-  }
-
-  let handshakeEdge = -1;
-  let bestScore = Infinity;
-  for (let e = 0; e < M; e++) {
-    if (treeEdges[e]) continue;
-    const [fA, fB] = edgeFaces[e];
-    const pA = Math.floor(fA / 5);
-    const pB = Math.floor(fB / 5);
-    const aIn0 = (pA === beltN0 || pA === beltS0);
-    const bIn0 = (pB === beltN0 || pB === beltS0);
-    if ((aIn0 && sec1Pents.has(pB)) || (bIn0 && sec1Pents.has(pA))) {
-      const score = deg0[fA] + deg0[fB]; // prefer connecting two degree-1 hand tips!
-      if (score < bestScore) {
-        bestScore = score;
-        handshakeEdge = e;
-      }
-    }
-  }
-
-  // Add 2 handshakes (Critter 0 <-> Critter 1, Critter 1 <-> Critter 2); leave 3rd open for 2 loose hands!
-  if (handshakeEdge !== -1) {
-    treeEdges[handshakeEdge] = 1;
-    const [hu, hv] = edgeFaces[handshakeEdge];
-    treeEdges[edgeLookup(rot120[hu], rot120[hv])] = 1;
-  }
-
-  const solvedMasks = new Uint8Array(N);
-  for (let f = 0; f < N; f++) {
-    let m = 0;
-    for (let k = 0; k < faceEdges[f].length; k++) {
-      if (treeEdges[faceEdges[f][k]]) m |= (1 << k);
-    }
-    solvedMasks[f] = m;
-  }
-
-  // Place server crystal on the middle critter's chest (Critter 1)
-  const rootFace = rot120[beltN0 * 5 + localInPent(eHeadChest, beltN0)];
-  return { solvedMasks, rootFace };
-}
-
-document.getElementById('btn-ed-critter-3').addEventListener('click', () => {
-  elMesh.value = 'pentakis_60';
-  elTitle.value = '3 Critters Holding Hands (60)';
-  const { solvedMasks, rootFace } = buildPentakis3CrittersMasks();
-  engine.loadCustomTree({
-    meshId: 'pentakis_60',
-    solvedMasks,
-    rootFace,
-    scramble: false,
-    seedLabel: '3_critters_60'
-  });
-  showToast('Loaded 3-Critter Handshake on Pentakis Dodecahedron (60)');
-});
-
-document.getElementById('btn-ed-import').addEventListener('click', () => {
+elLfSelect.addEventListener('change', async () => {
+  const id = elLfSelect.value;
+  if (!id) return;
   try {
-    const spec = JSON.parse(elJson.value);
-    const meshId = spec.meshId || elMesh.value;
-    elMesh.value = meshId;
-    if (spec.title) elTitle.value = spec.title;
-    if (spec.theme) {
-      engine.applyTheme(spec.theme);
-      syncThemeDialogInputs();
+    const r = await fetch(`/api/objects/level_factories/${encodeURIComponent(id)}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    factorySpec = createDefaultFactorySpec(await r.json());
+    await syncUIFromFactorySpec();
+    await runFactoryBuild();
+    showToast(`Loaded LevelFactory: ${id}`);
+  } catch (err) {
+    showToast(`Load failed: ${err.message}`);
+  }
+});
+
+document.getElementById('btn-lf-new').addEventListener('click', async () => {
+  const id = `factory_${Math.floor(Math.random() * 900 + 100)}`;
+  factorySpec = createDefaultFactorySpec({ id, title: `New Factory (${id})` });
+  await syncUIFromFactorySpec();
+  await runFactoryBuild();
+  showToast(`Created ${id}`);
+});
+
+document.getElementById('btn-lf-save').addEventListener('click', async () => {
+  const cleanId = (elLfId.value.trim() || factorySpec.id || 'level_factory').replace(/[^a-zA-Z0-9_-]/g, '_');
+  factorySpec.id = cleanId;
+  factorySpec.title = elLfTitle.value.trim() || cleanId;
+  try {
+    const r = await fetch(`/api/objects/level_factories/${encodeURIComponent(cleanId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(factorySpec)
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    await refreshFactoryList(cleanId);
+    showToast(`Saved LevelFactory "${cleanId}"`);
+  } catch (err) {
+    showToast(`Save failed: ${err.message}`);
+  }
+});
+
+elMesh.addEventListener('change', async () => {
+  factorySpec.meshId = elMesh.value;
+  await refreshGameFieldSelect(factorySpec.meshId, 'all');
+  refreshFactoryJson();
+  await runFactoryBuild();
+});
+
+elGameField.addEventListener('change', async () => {
+  factorySpec.gameField = elGameField.value;
+  refreshFactoryJson();
+  await runFactoryBuild();
+});
+
+// StartPoint controls
+elSpStrategy.addEventListener('change', () => {
+  factorySpec.startPoint.strategy = elSpStrategy.value;
+  elSpFace.disabled = elSpStrategy.value !== 'fixed_face';
+  refreshFactoryJson();
+});
+elSpFace.addEventListener('change', () => {
+  factorySpec.startPoint.faceId = Math.max(0, parseInt(elSpFace.value, 10) || 0);
+  refreshFactoryJson();
+});
+elSpMarker.addEventListener('change', async () => {
+  factorySpec.startPoint.markerMeshId = elSpMarker.value;
+  refreshFactoryJson();
+  if (lastBuilt) await runFactoryBuild();
+});
+elSpColor.addEventListener('input', () => {
+  factorySpec.startPoint.pathColor = elSpColor.value;
+  engine.applyStartPoint(factorySpec.startPoint);
+  refreshFactoryJson();
+});
+elSpIndEn.addEventListener('change', () => {
+  factorySpec.startPoint.tileIndicator.enabled = elSpIndEn.checked;
+  elSpIndRow.classList.toggle('opacity-40', !elSpIndEn.checked);
+  engine.applyStartPoint(factorySpec.startPoint);
+  refreshFactoryJson();
+});
+elSpIndStyle.addEventListener('change', () => {
+  factorySpec.startPoint.tileIndicator.style = elSpIndStyle.value;
+  engine.applyStartPoint(factorySpec.startPoint);
+  refreshFactoryJson();
+});
+elSpIndColor.addEventListener('input', () => {
+  factorySpec.startPoint.tileIndicator.color = elSpIndColor.value;
+  engine.applyStartPoint(factorySpec.startPoint);
+  refreshFactoryJson();
+});
+
+// Registry dropdowns
+elGenId.addEventListener('change', () => {
+  const g = TREE_GENERATORS[elGenId.value];
+  factorySpec.treeGenerator = { id: g.id, params: getDefaultParams(g) };
+  renderParamForm(elGenParams, g.paramSchema, factorySpec.treeGenerator.params, refreshFactoryJson);
+  refreshFactoryJson();
+});
+elVerId.addEventListener('change', () => {
+  const v = VERIFIERS[elVerId.value];
+  factorySpec.verifier = { id: v.id, params: getDefaultParams(v) };
+  renderParamForm(elVerParams, v.paramSchema, factorySpec.verifier.params, refreshFactoryJson);
+  refreshFactoryJson();
+});
+elRtId.addEventListener('change', () => {
+  const rt = RUNTIMES[elRtId.value];
+  factorySpec.runtime = { id: rt.id, params: getDefaultParams(rt) };
+  renderParamForm(elRtParams, rt.paramSchema, factorySpec.runtime.params, refreshFactoryJson);
+  refreshFactoryJson();
+});
+
+// Build & Play actions
+document.getElementById('btn-lf-build').addEventListener('click', () => runFactoryBuild());
+document.getElementById('btn-lf-reroll').addEventListener('click', () => runFactoryBuild({ forceRandomSeed: true }));
+document.getElementById('btn-ed-reveal').addEventListener('click', () => engine.revealSolution());
+document.getElementById('btn-ed-find').addEventListener('click', () => engine.findNearestUnpowered());
+
+document.getElementById('btn-ed-play').addEventListener('click', async () => {
+  if (!lastBuilt) await runFactoryBuild();
+  if (!lastBuilt) return;
+  const lvlId = `${factorySpec.id}_preview`;
+  const lvlSpec = { ...lastBuilt.levelSpec, id: lvlId };
+  try {
+    const r = await fetch(`/api/objects/levels/${encodeURIComponent(lvlId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(lvlSpec)
+    });
+    if (r.ok) {
+      window.open(`./index.html?level=${encodeURIComponent(lvlId)}`, '_blank');
+      return;
     }
-    if (Array.isArray(spec.solvedMasks)) {
-      engine.loadCustomTree({
-        meshId,
-        solvedMasks: spec.solvedMasks,
-        rootFace: spec.rootFace ?? 0,
-        scramble: false,
-        seedLabel: spec.seed || 'imported_masks'
-      });
-      showToast('Imported custom solvedMasks');
-    } else if (Array.isArray(spec.edges)) {
-      const topo = buildTopologyByPreset(meshId);
-      const treeEdges = new Uint8Array(topo.M);
-      for (const [u, v] of spec.edges) {
-        for (const e of topo.faceEdges[u]) {
-          const other = topo.edgeFaces[e][0] === u ? topo.edgeFaces[e][1] : topo.edgeFaces[e][0];
-          if (other === v) treeEdges[e] = 1;
-        }
-      }
-      const masks = new Uint8Array(topo.N);
-      for (let f = 0; f < topo.N; f++) {
-        let m = 0;
-        for (let k = 0; k < topo.faceEdges[f].length; k++) {
-          if (treeEdges[topo.faceEdges[f][k]]) m |= (1 << k);
-        }
-        masks[f] = m;
-      }
-      engine.loadCustomTree({
-        meshId,
-        solvedMasks: masks,
-        rootFace: spec.rootFace ?? 0,
-        scramble: false,
-        seedLabel: spec.seed || 'imported_edges'
-      });
-      showToast('Imported custom edge list');
-    } else if (spec.seed) {
-      engine.loadLevel({ meshId, targetTier: 'Any', seed: spec.seed });
-      showToast(`Loaded seed ${spec.seed}`);
-    } else {
-      showToast('JSON must contain solvedMasks, edges, or seed');
-    }
+  } catch (_) {}
+  window.open(`./index.html?mesh=${encodeURIComponent(lastBuilt.meshId)}&seed=${encodeURIComponent(lastBuilt.seed)}`, '_blank');
+});
+
+document.getElementById('btn-ed-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(elJson.value); } catch (_) {}
+  showToast('Factory JSON copied');
+});
+
+document.getElementById('btn-ed-import').addEventListener('click', async () => {
+  try {
+    const parsed = JSON.parse(elJson.value);
+    factorySpec = createDefaultFactorySpec(parsed);
+    await syncUIFromFactorySpec();
+    await runFactoryBuild();
+    showToast('Imported LevelFactory JSON');
   } catch (err) {
     showToast(`Invalid JSON: ${err.message}`);
   }
 });
 
-elTitle.addEventListener('input', refreshSpecJson);
-elMesh.addEventListener('change', () => {
-  engine.loadLevel({ meshId: elMesh.value, targetTier: elTier.value, seed: null });
-});
-elTier.addEventListener('change', () => {
-  engine.loadLevel({ meshId: elMesh.value, targetTier: elTier.value, seed: null });
-});
-document.getElementById('btn-ed-gen').addEventListener('click', () => {
-  engine.loadLevel({ meshId: elMesh.value, targetTier: elTier.value, seed: null });
-});
-document.getElementById('btn-ed-apply-seed').addEventListener('click', () => {
-  engine.loadLevel({ meshId: elMesh.value, targetTier: 'Any', seed: elSeed.value.trim() || null });
-});
-document.getElementById('btn-ed-reveal').addEventListener('click', () => engine.revealSolution());
-document.getElementById('btn-ed-find').addEventListener('click', () => engine.findNearestUnpowered());
-
-document.getElementById('btn-ed-copy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(elJson.value);
-    showToast('Level JSON copied to clipboard');
-  } catch (_) {
-    elJson.select();
-    document.execCommand('copy');
-    showToast('Level JSON copied');
-  }
-});
-
-document.getElementById('btn-ed-download').addEventListener('click', () => {
-  const spec = engine.getLevelSpec(elTitle.value.trim());
-  if (!spec) return;
-  const blob = new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `${spec.meshId}_${spec.seed}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-});
-
-document.getElementById('btn-ed-play').addEventListener('click', () => {
-  const spec = engine.getLevelSpec(elTitle.value.trim());
-  if (!spec) return;
-  const qs = new URLSearchParams({ mesh: spec.meshId, seed: spec.seed });
-  if (elTitle.value.trim()) qs.set('title', elTitle.value.trim());
-  if (spec.solvedMasks) {
-    qs.set('masks', spec.solvedMasks.join(','));
-    qs.set('root', String(spec.rootFace ?? 0));
-  }
-  if (spec.theme) qs.set('theme', JSON.stringify(spec.theme));
-  window.open(`./index.html?${qs.toString()}`, '_blank');
-});
-
-window.addEventListener('load', () => {
-  engine.loadLevel({ meshId: elMesh.value, targetTier: elTier.value, seed: null });
-});
-
-const aiChat = mountAiChat({
-  startMinimized: false,
-  getLevelId: () => (engine.activeLevelSpec && engine.activeLevelSpec.id) || elTitle.value.trim() || engine.currentMeshId
-});
-
-connectLivePreview((spec) => {
-  if (spec.title) elTitle.value = spec.title;
-  if (spec.board && spec.board.meshId) elMesh.value = spec.board.meshId;
-  loadResolvedLevel(engine, spec, null);
-  syncThemeDialogInputs();
-  aiChat.setLevelId(spec.id || engine.currentMeshId);
-  showToast(`AI Live Preview: ${spec.title || spec.id}`);
-});
-
-elMesh.addEventListener('change', () => aiChat.setLevelId(elMesh.value));
-
-const meshEditor = mountMeshEditor({
-  engine,
-  onToast: showToast,
-  onMeshApplied: (spec) => {
-    if (!Array.from(elMesh.options).some(o => o.value === spec.id)) {
-      const opt = document.createElement('option');
-      opt.value = spec.id;
-      opt.textContent = `Custom: ${spec.title || spec.id}`;
-      elMesh.appendChild(opt);
-    }
-    elMesh.value = spec.id;
-    elTitle.value = spec.title || spec.id;
-  }
-});
-const btnMeshEd = document.getElementById('btn-ed-mesh-editor');
-if (btnMeshEd) btnMeshEd.addEventListener('click', () => meshEditor.toggle());
-
-
+// --- MeshesMenu & Custom Library Sync ---
 function syncCustomMeshesDropdown(meshList) {
+  customMeshList = meshList || [];
   let group = document.getElementById('ed-mesh-custom-group');
   if (!group) {
     group = document.createElement('optgroup');
@@ -654,41 +647,68 @@ function syncCustomMeshesDropdown(meshList) {
   }
   const prevVal = elMesh.value;
   group.innerHTML = '';
-  for (const m of meshList) {
+  for (const m of customMeshList) {
     const opt = document.createElement('option');
     opt.value = m.id;
     opt.textContent = `${m.title || m.id} (${m.id})`;
     group.appendChild(opt);
   }
-  if (Array.from(elMesh.options).some(o => o.value === prevVal)) {
-    elMesh.value = prevVal;
-  }
+  if (Array.from(elMesh.options).some(o => o.value === prevVal)) elMesh.value = prevVal;
+  populateMarkerMeshSelect(factorySpec.startPoint?.markerMeshId);
 }
 
 const meshesMenu = mountMeshesMenu({
   engine,
-  meshEditor: typeof meshEditor !== 'undefined' ? meshEditor : null,
+  meshEditor: null,
   onToast: showToast,
   onLibraryChanged: syncCustomMeshesDropdown,
-  onSelectMesh: (spec) => {
-    if (Array.from(elMesh.options).some(o => o.value === spec.id)) {
-      elMesh.value = spec.id;
-    }
-    elTitle.value = spec.title || spec.id;
+  onSelectMesh: async (spec) => {
+    factorySpec.meshId = spec.id;
+    if (Array.from(elMesh.options).some(o => o.value === spec.id)) elMesh.value = spec.id;
+    await refreshGameFieldSelect(spec.id, 'all');
+    await runFactoryBuild();
   }
 });
+document.getElementById('btn-ed-meshes-menu').addEventListener('click', () => meshesMenu.toggle());
 
-const btnMeshesMenu = document.getElementById('btn-ed-meshes-menu');
-if (btnMeshesMenu) btnMeshesMenu.addEventListener('click', () => meshesMenu.toggle());
+// --- AI Architect Chat with Live LevelFactory Context ---
+const aiChat = mountAiChat({
+  startMinimized: false,
+  getLevelId: () => `factory:${factorySpec.id}`,
+  getContext: () => `Active LevelFactoryEditor Context:\n${JSON.stringify({
+    factory: factorySpec,
+    lastVerification: lastBuilt ? {
+      ok: lastBuilt.verification.ok,
+      isUnique: lastBuilt.verification.isUnique,
+      difficulty: lastBuilt.verification.difficulty,
+      fieldFaces: lastBuilt.topo.N,
+      rootFace: lastBuilt.rootFace,
+      issues: lastBuilt.verification.issues
+    } : null,
+    availableTreeGenerators: Object.keys(TREE_GENERATORS),
+    availableVerifiers: Object.keys(VERIFIERS),
+    availableRuntimes: Object.keys(RUNTIMES)
+  }, null, 2)}`
+});
 
-// Ensure selecting a custom mesh from the main dropdown retrieves it if not yet cached
-elMesh.addEventListener('change', async () => {
-  const val = elMesh.value;
-  const opt = elMesh.selectedOptions[0];
-  if (opt && opt.parentElement && opt.parentElement.id === 'ed-mesh-custom-group') {
-    try {
-      await meshesMenu.retrieveMeshById(val);
-      engine.loadLevel({ meshId: val, targetTier: elTier.value, seed: null });
-    } catch (_) {}
-  }
-}, true);
+connectLivePreview((spec) => {
+  loadResolvedLevel(engine, spec, null);
+  syncThemeDialogInputs();
+  aiChat.setLevelId(spec.id || factorySpec.id);
+  showToast(`AI Live Preview: ${spec.title || spec.id}`);
+});
+
+// --- Boot ---
+async function boot() {
+  populateRegistrySelects();
+  await refreshObjectRefCaches();
+  await refreshFactoryList();
+  try {
+    const r = await fetch('/api/objects/level_factories/geo_180_standard');
+    if (r.ok) factorySpec = createDefaultFactorySpec(await r.json());
+  } catch (_) {}
+  await syncUIFromFactorySpec();
+  await runFactoryBuild();
+}
+
+window.addEventListener('load', boot);

@@ -32,6 +32,7 @@ OBJECT_KINDS = {
     "end_anims": "endAnim",
     "loggers": "logger",
     "meshes": "mesh",
+    "level_factories": "levelFactory",
 }
 
 LEVEL_SLOTS = {
