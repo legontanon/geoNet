@@ -82,6 +82,29 @@ def _build_dodecahedron_pentagons():
     return pentagons
 
 
+def _build_disdyakis_polys():
+    ico_verts, ico_faces = _ico_base()
+    phi = (1.0 + math.sqrt(5.0)) / 2.0
+    p_dot_10 = (5.0 * phi * phi) / math.sqrt(1.0 + phi * phi)
+    p_dot_6 = (6.0 * phi + 3.0) / math.sqrt(3.0)
+    p_dot_4 = (2.0 * phi * phi + (phi + 2.0) + phi * phi * (3.0 * phi + 1.0)) / (2.0 * phi)
+    r6 = p_dot_10 / p_dot_6
+    r4 = p_dot_10 / p_dot_4
+    polys = []
+    for a, b, c in ico_faces:
+        va, vb, vc = ico_verts[a], ico_verts[b], ico_verts[c]
+        v6 = _v_scale(_v_norm(_v_add(_v_add(va, vb), vc)), r6)
+        mab = _v_scale(_v_norm(_v_add(va, vb)), r4)
+        mbc = _v_scale(_v_norm(_v_add(vb, vc)), r4)
+        mca = _v_scale(_v_norm(_v_add(vc, va)), r4)
+        polys.extend([
+            [v6, va, mab], [v6, mab, vb],
+            [v6, vb, mbc], [v6, mbc, vc],
+            [v6, vc, mca], [v6, mca, va],
+        ])
+    return polys
+
+
 def _build_quad_cube_polys(segs: int):
     bases = [
         ((0, 0, 1), (1, 0, 0), (0, 1, 0)),
@@ -227,6 +250,7 @@ def introspect_mesh(mesh_id: str, levels_dir: Path, compact: bool = False) -> di
             True,
             1e4,
         ),
+        "disdyakis_120": lambda: (_build_disdyakis_polys(), True, 1e4),
         "cube_54": lambda: (_build_quad_cube_polys(3), True, 1e4),
         "cube_96": lambda: (_build_quad_cube_polys(4), True, 1e4),
     }
