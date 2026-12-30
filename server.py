@@ -223,7 +223,7 @@ def build_ai_schema() -> dict:
         "description": "Local AI interface for creating and modifying Net3 levels and their 6 modular objects.",
         "object_kinds": list(OBJECT_KINDS.keys()),
         "mesh_presets": [
-            "dodec_12", "ico_20", "pentakis_60", "disdyakis_120",
+            "dodec_12", "ico_20", "pentakis_60",
             "cube_54", "cube_96", "bevel_56", "bevel_98", "bevel_152",
             "geo_80", "geo_180", "geo_320", "torus_144",
             "tet_i_sq", "tet_o_sq", "tet_t_sq", "tet_l_sq", "tet_s_sq", "tet_y_sq",

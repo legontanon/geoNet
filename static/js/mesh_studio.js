@@ -65,21 +65,6 @@ const elBtnNsUse = document.getElementById('btn-ns-use');
 const elBtnNsDelete = document.getElementById('btn-ns-delete');
 const elNsNameInput = document.getElementById('ns-name-input');
 const elNsModalInfo = document.getElementById('ns-modal-info');
-const elMarquee = document.getElementById('marquee-box');
-const elLassoSvg = document.getElementById('lasso-svg');
-const elLassoPoly = document.getElementById('lasso-poly');
-const elBtnAddLine = document.getElementById('btn-add-line');
-const elBtnCoplanarize = document.getElementById('btn-coplanarize');
-const elBtnExtrudeTri = document.getElementById('btn-extrude-tri');
-const elBtnRedrawSkin = document.getElementById('btn-redraw-skin');
-const elBtnDeleteSkin = document.getElementById('btn-delete-skin');
-const elBtnWeldDups = document.getElementById('btn-weld-dups');
-const elBtnFixWinding = document.getElementById('btn-fix-winding');
-const elScaleFactor = document.getElementById('scale-factor');
-const elExtSegments = document.getElementById('ext-segments');
-const elExtTwist = document.getElementById('ext-twist');
-const elExtDistance = document.getElementById('ext-distance');
-const elExtInfo = document.getElementById('ext-info');
 
 let toastTimer = null;
 function showToast(msg) {
@@ -102,10 +87,8 @@ const doc = {
   vertices: [], // Array<THREE.Vector3> (unscaled unit-ish coordinates)
   faces: [],    // Array<number[]> (vertex indices per polygon)
   edges: [],    // Array<[u, v]> unique undirected edges
-  freeLines: [], // Array<[u, v]> standalone links added via addLine()
   vertAdj: [],  // Array<Set<number>> vertex adjacency
   faceTriToFace: [],
-  skinRenderTris: [],
   avgEdgeLen: 0.4,
   namedSets: {} // Record<string, number[]> named node lists
 };
@@ -244,19 +227,6 @@ function recomputeEdgesAndStats() {
     }
   }
 
-  if (!Array.isArray(doc.freeLines)) doc.freeLines = [];
-  for (let i = 0; i < doc.freeLines.length; i++) {
-    const [u, v] = doc.freeLines[i];
-    if (u === v || u < 0 || v < 0 || u >= V || v >= V) continue;
-    vertAdj[u].add(v);
-    vertAdj[v].add(u);
-    const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-    if (!edgeMap.has(key)) {
-      edgeMap.set(key, 2); // standalone lines do not count as open polygon boundary edges
-      edges.push([u, v]);
-    }
-  }
-
   doc.edges = edges;
   doc.vertAdj = vertAdj;
 
@@ -327,14 +297,22 @@ function rebuildVisuals() {
   linkInstMesh.visible = showLinks;
   meshGroup.add(linkInstMesh);
 
-  // 3) Polygons: Ear-clipped transparentish skin triangles (no concave webbing)
-  doc.skinRenderTris = computeSkinRenderTris();
-  const totalTris = doc.skinRenderTris.length;
+  // 3) Polygons: Transparentish fan-triangulated faces
+  let totalTris = 0;
+  for (let f = 0; f < F; f++) {
+    if (doc.faces[f].length >= 3) totalTris += doc.faces[f].length - 2;
+  }
   const positions = new Float32Array(totalTris * 9);
   const colors = new Float32Array(totalTris * 9);
   doc.faceTriToFace = new Int32Array(totalTris);
-  for (let tIdx = 0; tIdx < totalTris; tIdx++) {
-    doc.faceTriToFace[tIdx] = doc.skinRenderTris[tIdx].f;
+
+  let tIdx = 0;
+  for (let f = 0; f < F; f++) {
+    const fv = doc.faces[f];
+    if (fv.length < 3) continue;
+    for (let k = 1; k < fv.length - 1; k++) {
+      doc.faceTriToFace[tIdx++] = f;
+    }
   }
 
   const polyGeo = new THREE.BufferGeometry();
@@ -424,14 +402,14 @@ function updateAllTransformsAndColors() {
     if (linkInstMesh.instanceColor) linkInstMesh.instanceColor.needsUpdate = true;
   }
 
-  // Update transparentish polygons (ear-clipped skinRenderTris)
-  if (polyMesh && Array.isArray(doc.skinRenderTris)) {
+  // Update transparentish polygons
+  if (polyMesh) {
     const posAttr = polyMesh.geometry.attributes.position;
     const colAttr = polyMesh.geometry.attributes.color;
-    for (let tIdx = 0; tIdx < doc.skinRenderTris.length; tIdx++) {
-      const { f, tri } = doc.skinRenderTris[tIdx];
+    let tIdx = 0;
+    for (let f = 0; f < F; f++) {
       const fv = doc.faces[f];
-      if (!fv) continue;
+      if (fv.length < 3) continue;
 
       let selCount = 0;
       for (let i = 0; i < fv.length; i++) if (selectedNodes.has(fv[i])) selCount++;
@@ -441,17 +419,19 @@ function updateAllTransformsAndColors() {
       else if (selCount > 0) _tmpCol.copy(STUDIO_COLORS.polyPartial);
       else _tmpCol.copy(STUDIO_COLORS.polyIdle);
 
-      const v0 = doc.vertices[tri[0]];
-      const v1 = doc.vertices[tri[1]];
-      const v2 = doc.vertices[tri[2]];
-      if (!v0 || !v1 || !v2) continue;
-      const vi = tIdx * 3;
-      posAttr.setXYZ(vi,     v0.x * MESH_SCALE, v0.y * MESH_SCALE, v0.z * MESH_SCALE);
-      posAttr.setXYZ(vi + 1, v1.x * MESH_SCALE, v1.y * MESH_SCALE, v1.z * MESH_SCALE);
-      posAttr.setXYZ(vi + 2, v2.x * MESH_SCALE, v2.y * MESH_SCALE, v2.z * MESH_SCALE);
-      colAttr.setXYZ(vi,     _tmpCol.r, _tmpCol.g, _tmpCol.b);
-      colAttr.setXYZ(vi + 1, _tmpCol.r, _tmpCol.g, _tmpCol.b);
-      colAttr.setXYZ(vi + 2, _tmpCol.r, _tmpCol.g, _tmpCol.b);
+      const v0 = doc.vertices[fv[0]];
+      for (let k = 1; k < fv.length - 1; k++) {
+        const v1 = doc.vertices[fv[k]];
+        const v2 = doc.vertices[fv[k + 1]];
+        const vi = tIdx * 3;
+        posAttr.setXYZ(vi,     v0.x * MESH_SCALE, v0.y * MESH_SCALE, v0.z * MESH_SCALE);
+        posAttr.setXYZ(vi + 1, v1.x * MESH_SCALE, v1.y * MESH_SCALE, v1.z * MESH_SCALE);
+        posAttr.setXYZ(vi + 2, v2.x * MESH_SCALE, v2.y * MESH_SCALE, v2.z * MESH_SCALE);
+        colAttr.setXYZ(vi,     _tmpCol.r, _tmpCol.g, _tmpCol.b);
+        colAttr.setXYZ(vi + 1, _tmpCol.r, _tmpCol.g, _tmpCol.b);
+        colAttr.setXYZ(vi + 2, _tmpCol.r, _tmpCol.g, _tmpCol.b);
+        tIdx++;
+      }
     }
     posAttr.needsUpdate = true;
     colAttr.needsUpdate = true;
@@ -480,19 +460,16 @@ function updateSelectionHUD() {
   if (elBtnAlignXZ) elBtnAlignXZ.disabled = noFullFace;
   if (elBtnAlignZY) elBtnAlignZY.disabled = noFullFace;
   if (elBtnSplitInPolys) {
-    elBtnSplitInPolys.disabled = nSel < 3;
+    elBtnSplitInPolys.disabled = !fullFaces.some(f => doc.faces[f].length >= 4);
   }
   if (elBtnSplitFacetTris) {
     const canSplitFacet = fullFaces.some(f => doc.faces[f].length >= 4) ||
       (fullFaces.length > 0 && selectedNodes.size > Math.min(...fullFaces.map(f => doc.faces[f].length)));
     elBtnSplitFacetTris.disabled = !canSplitFacet;
   }
-  const isCoplanar = nSel >= 3 && areNodesCoplanar(selectedNodes).coplanar;
-  if (elBtnAddBarycenter) elBtnAddBarycenter.disabled = !isCoplanar;
-  if (elBtnAddLine) elBtnAddLine.disabled = nSel !== 2;
-  if (elBtnCoplanarize) elBtnCoplanarize.disabled = nSel < 3;
-  if (elBtnExtrudeTri) elBtnExtrudeTri.disabled = !isCoplanar;
-  if (elBtnDeleteSkin) elBtnDeleteSkin.disabled = noFullFace;
+  if (elBtnAddBarycenter) {
+    elBtnAddBarycenter.disabled = !(nSel >= 3 && areNodesCoplanar(selectedNodes).coplanar);
+  }
   if (nSel === 0) {
     elSelSummary.textContent = 'Click any node sphere or polygon surface to add/remove nodes.';
   } else {
@@ -670,7 +647,6 @@ function pushUndoSnapshot() {
   undoStack.push({
     vertices: doc.vertices.map(v => v.clone()),
     faces: doc.faces.map(fv => fv.slice()),
-    freeLines: (doc.freeLines || []).map(e => e.slice()),
     namedSets: Object.fromEntries(
       Object.entries(doc.namedSets).map(([k, arr]) => [k, arr.slice()])
     ),
@@ -685,7 +661,6 @@ function undo() {
   if (!snap) return false;
   doc.vertices = snap.vertices;
   doc.faces = snap.faces;
-  doc.freeLines = (snap.freeLines || []).map(e => e.slice());
   doc.namedSets = snap.namedSets || {};
   selectedNodes.clear();
   for (const vi of snap.selection) {
@@ -740,9 +715,6 @@ async function openMeshById(meshId) {
       doc.dirty = false;
       doc.vertices = spec.vertices.map(v => new THREE.Vector3(Number(v[0]) || 0, Number(v[1]) || 0, Number(v[2]) || 0));
       doc.faces = spec.faces.map(fv => fv.slice());
-      doc.freeLines = Array.isArray(spec.lines)
-        ? spec.lines.filter(e => Array.isArray(e) && e.length === 2).map(e => [Number(e[0]), Number(e[1])])
-        : [];
       doc.namedSets = {};
       if (spec.namedSets && typeof spec.namedSets === 'object') {
         for (const [k, arr] of Object.entries(spec.namedSets)) {
@@ -767,15 +739,7 @@ async function openMeshById(meshId) {
         namedSets: spec.namedSets || null
       });
     }
-    const openWeld = weldDuplicateNodes({ silent: true, recordUndo: false });
-    if (openWeld.merged > 0 || openWeld.removedFaces > 0) {
-      doc.dirty = true;
-      syncDocHeader();
-    }
-    const weldNote = openWeld.merged > 0
-      ? ` (welded ${openWeld.merged} dup node${openWeld.merged === 1 ? '' : 's'}${openWeld.removedFaces > 0 ? `, dropped ${openWeld.removedFaces} sliver face${openWeld.removedFaces === 1 ? '' : 's'}` : ''})`
-      : '';
-    showToast(`Opened mesh "${doc.id}"${weldNote}`);
+    showToast(`Opened mesh "${doc.id}"`);
     return true;
   } catch (err) {
     showToast(`Open failed: ${err.message}`);
@@ -790,9 +754,6 @@ async function saveMeshToId(id, title) {
     return false;
   }
   const cleanTitle = String(title || doc.title || cleanId).trim() || cleanId;
-  const weldRes = weldDuplicateNodes({ silent: true, recordUndo: false });
-  redrawSkin({ silent: true, cleanFaces: true });
-  const windingFix = fixFaceWinding({ silent: true, recordUndo: false });
   syncAllNamedSet();
 
   const payload = {
@@ -802,7 +763,6 @@ async function saveMeshToId(id, title) {
     format: 'polygons',
     vertices: doc.vertices.map(v => [+v.x.toFixed(6), +v.y.toFixed(6), +v.z.toFixed(6)]),
     faces: doc.faces.map(fv => fv.slice()),
-    lines: doc.freeLines.map(e => e.slice()),
     namedSets: doc.namedSets
   };
 
@@ -821,11 +781,7 @@ async function saveMeshToId(id, title) {
     registerCustomMesh(payload);
     syncDocHeader();
     if (aiChat) aiChat.setLevelId(`mesh:${doc.id}`);
-    const notes = [];
-    if (weldRes.merged > 0) notes.push(`welded ${weldRes.merged} dup node${weldRes.merged === 1 ? '' : 's'}`);
-    if (windingFix.flipped > 0) notes.push(`fixed ${windingFix.flipped} inverted face${windingFix.flipped === 1 ? '' : 's'}`);
-    const fixNote = notes.length > 0 ? ` (${notes.join(', ')})` : '';
-    showToast(`Saved mesh "${cleanId}"${fixNote}`);
+    showToast(`Saved mesh "${cleanId}"`);
     return true;
   } catch (err) {
     showToast(`Save failed: ${err.message}`);
@@ -898,27 +854,13 @@ function bindViewportEvents() {
   const dom = renderer.domElement;
   dom.addEventListener('contextmenu', e => e.preventDefault());
 
-  let dragMode = 'none'; // 'orbit' | 'marquee' | 'lasso'
-  let lassoPts = [];
-
   dom.addEventListener('pointerdown', e => {
     isPointerDown = true;
     pointerMoved = false;
-    if (e.shiftKey) dragMode = 'marquee';
-    else if (e.ctrlKey || e.metaKey) dragMode = 'lasso';
-    else dragMode = 'orbit';
-
     pointerDownPos.x = e.clientX;
     pointerDownPos.y = e.clientY;
     pointerPrevPos.x = e.clientX;
     pointerPrevPos.y = e.clientY;
-
-    if (dragMode === 'lasso') {
-      const rect = dom.getBoundingClientRect();
-      lassoPts = [[e.clientX - rect.left, e.clientY - rect.top]];
-    } else {
-      lassoPts = [];
-    }
     dom.setPointerCapture(e.pointerId);
   });
 
@@ -930,41 +872,18 @@ function bindViewportEvents() {
     const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     if (dist > 5) {
       pointerMoved = true;
+      container.classList.add('dragging');
       setHoverTarget({ type: 'none', id: -1 });
-      if (dragMode === 'orbit') container.classList.add('dragging');
     }
     if (pointerMoved) {
-      if (dragMode === 'orbit') {
-        const dx = e.clientX - pointerPrevPos.x;
-        const dy = e.clientY - pointerPrevPos.y;
-        const angle = Math.hypot(dx, dy) * 0.006;
-        if (angle > 1e-5) {
-          const axis = new THREE.Vector3(dy, dx, 0).normalize();
-          const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
-          meshGroup.quaternion.premultiply(q).normalize();
-          requestRender();
-        }
-      } else if (dragMode === 'marquee' && elMarquee) {
-        const rect = dom.getBoundingClientRect();
-        const x0 = Math.min(pointerDownPos.x, e.clientX) - rect.left;
-        const y0 = Math.min(pointerDownPos.y, e.clientY) - rect.top;
-        const w = Math.abs(e.clientX - pointerDownPos.x);
-        const h = Math.abs(e.clientY - pointerDownPos.y);
-        elMarquee.style.left = `${x0}px`;
-        elMarquee.style.top = `${y0}px`;
-        elMarquee.style.width = `${w}px`;
-        elMarquee.style.height = `${h}px`;
-        elMarquee.classList.remove('hidden');
-      } else if (dragMode === 'lasso' && elLassoSvg && elLassoPoly) {
-        const rect = dom.getBoundingClientRect();
-        const lx = e.clientX - rect.left;
-        const ly = e.clientY - rect.top;
-        const prev = lassoPts[lassoPts.length - 1];
-        if (!prev || Math.hypot(lx - prev[0], ly - prev[1]) >= 4) {
-          lassoPts.push([lx, ly]);
-          elLassoPoly.setAttribute('points', lassoPts.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' '));
-          elLassoSvg.classList.remove('hidden');
-        }
+      const dx = e.clientX - pointerPrevPos.x;
+      const dy = e.clientY - pointerPrevPos.y;
+      const angle = Math.hypot(dx, dy) * 0.006;
+      if (angle > 1e-5) {
+        const axis = new THREE.Vector3(dy, dx, 0).normalize();
+        const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+        meshGroup.quaternion.premultiply(q).normalize();
+        requestRender();
       }
     }
     pointerPrevPos.x = e.clientX;
@@ -975,63 +894,9 @@ function bindViewportEvents() {
     if (!isPointerDown) return;
     isPointerDown = false;
     container.classList.remove('dragging');
-    if (elMarquee) elMarquee.classList.add('hidden');
-    if (elLassoSvg) elLassoSvg.classList.add('hidden');
-    if (elLassoPoly) elLassoPoly.setAttribute('points', '');
     try { dom.releasePointerCapture(e.pointerId); } catch (_) {}
 
-    if (pointerMoved) {
-      if (dragMode === 'marquee') {
-        const rect = dom.getBoundingClientRect();
-        const minX = Math.min(pointerDownPos.x, e.clientX);
-        const maxX = Math.max(pointerDownPos.x, e.clientX);
-        const minY = Math.min(pointerDownPos.y, e.clientY);
-        const maxY = Math.max(pointerDownPos.y, e.clientY);
-
-        meshGroup.updateMatrixWorld(true);
-        const proj = new THREE.Vector3();
-        let added = 0;
-        for (let v = 0; v < doc.vertices.length; v++) {
-          proj.copy(doc.vertices[v]).multiplyScalar(MESH_SCALE).applyMatrix4(meshGroup.matrixWorld).project(camera);
-          if (proj.z < -1 || proj.z > 1) continue;
-          const sx = rect.left + (proj.x * 0.5 + 0.5) * rect.width;
-          const sy = rect.top + (-proj.y * 0.5 + 0.5) * rect.height;
-          if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
-            if (!selectedNodes.has(v)) {
-              selectedNodes.add(v);
-              added++;
-            }
-          }
-        }
-        updateAllTransformsAndColors();
-        if (added > 0) showToast(`Box-selected +${added} node${added === 1 ? '' : 's'}`);
-      } else if (dragMode === 'lasso' && lassoPts.length >= 3) {
-        const rect = dom.getBoundingClientRect();
-        meshGroup.updateMatrixWorld(true);
-        const proj = new THREE.Vector3();
-        let added = 0;
-        for (let v = 0; v < doc.vertices.length; v++) {
-          proj.copy(doc.vertices[v]).multiplyScalar(MESH_SCALE).applyMatrix4(meshGroup.matrixWorld).project(camera);
-          if (proj.z < -1 || proj.z > 1) continue;
-          const sx = (proj.x * 0.5 + 0.5) * rect.width;
-          const sy = (-proj.y * 0.5 + 0.5) * rect.height;
-          if (pointInPoly2D([sx, sy], lassoPts)) {
-            if (!selectedNodes.has(v)) {
-              selectedNodes.add(v);
-              added++;
-            }
-          }
-        }
-        updateAllTransformsAndColors();
-        if (added > 0) showToast(`Lasso-selected +${added} node${added === 1 ? '' : 's'}`);
-      }
-      lassoPts = [];
-      dragMode = 'none';
-      return;
-    }
-
-    lassoPts = [];
-    dragMode = 'none';
+    if (pointerMoved) return;
     const hit = pickStudioTarget(e.clientX, e.clientY);
     if (hit.type === 'node') {
       if (selectedNodes.has(hit.id)) selectedNodes.delete(hit.id);
@@ -1333,634 +1198,6 @@ function addBaricenterVertex(nodeIds = selectedNodes, tol = COPLANAR_PLANE_TOL) 
   return { ok: true, nodeId: newId, pos: [+check.centroid.x.toFixed(4), +check.centroid.y.toFixed(4), +check.centroid.z.toFixed(4)] };
 }
 
-function addBaricenter(nodeIds = selectedNodes, tol = COPLANAR_PLANE_TOL) {
-  return addBaricenterVertex(nodeIds, tol);
-}
-
-function addLine(nodeIds = selectedNodes) {
-  const list = Array.from(new Set(Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length)));
-  if (list.length !== 2) {
-    showToast('Select exactly 2 nodes to add a line');
-    return { ok: false, error: 'need_2_nodes' };
-  }
-  const [u, v] = list;
-  const exists = doc.edges.some(([a, b]) => (a === u && b === v) || (a === v && b === u));
-  if (exists) {
-    showToast(`Line already exists between #${u} and #${v}`);
-    return { ok: false, error: 'line_exists' };
-  }
-  pushUndoSnapshot();
-  doc.freeLines.push([u, v]);
-  rebuildVisuals();
-  markDirty();
-  showToast(`Added line #${u} ↔ #${v}`);
-  return { ok: true, line: [u, v] };
-}
-
-function computeSkinRenderTris() {
-  const renderTris = [];
-  for (let f = 0; f < doc.faces.length; f++) {
-    const fv = doc.faces[f];
-    if (fv.length < 3) continue;
-    if (fv.length === 3) {
-      renderTris.push({ f, tri: [fv[0], fv[1], fv[2]] });
-    } else {
-      const basis = buildFacet2DBasis(fv);
-      const tris = basis ? earClipFacet(fv, basis) : null;
-      if (tris && tris.length > 0) {
-        for (const tri of tris) renderTris.push({ f, tri });
-      } else {
-        for (let k = 1; k < fv.length - 1; k++) {
-          renderTris.push({ f, tri: [fv[0], fv[k], fv[k + 1]] });
-        }
-      }
-    }
-  }
-  return renderTris;
-}
-
-function redrawSkin({ silent = false, cleanFaces = true } = {}) {
-  const V = doc.vertices.length;
-  let removed = 0;
-  if (cleanFaces) {
-    const seenKeys = new Set();
-    const cleaned = [];
-    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), cr = new THREE.Vector3();
-    for (let f = 0; f < doc.faces.length; f++) {
-      const fv = doc.faces[f];
-      const uniq = [];
-      for (const vi of fv) {
-        if (Number.isInteger(vi) && vi >= 0 && vi < V && (uniq.length === 0 || uniq[uniq.length - 1] !== vi)) {
-          uniq.push(vi);
-        }
-      }
-      if (uniq.length > 1 && uniq[uniq.length - 1] === uniq[0]) uniq.pop();
-      if (uniq.length < 3 || new Set(uniq).size < 3) {
-        removed++;
-        continue;
-      }
-      // Check for non-zero area
-      let areaSq = 0;
-      const p0 = doc.vertices[uniq[0]];
-      for (let k = 1; k < uniq.length - 1; k++) {
-        e1.subVectors(doc.vertices[uniq[k]], p0);
-        e2.subVectors(doc.vertices[uniq[k + 1]], p0);
-        areaSq += cr.crossVectors(e1, e2).lengthSq();
-      }
-      if (areaSq < 1e-11) {
-        removed++;
-        continue;
-      }
-      const key = uniq.slice().sort((a, b) => a - b).join('_');
-      if (seenKeys.has(key)) {
-        removed++;
-        continue;
-      }
-      seenKeys.add(key);
-      cleaned.push(uniq);
-    }
-    if (removed > 0) doc.faces = cleaned;
-  }
-
-  rebuildVisuals();
-  if (!silent) {
-    showToast(removed > 0 ? `Redrew skin (removed ${removed} stale face${removed === 1 ? '' : 's'})` : 'Redrew skin');
-  }
-  return { ok: true, faces: doc.faces.length, removed };
-}
-
-function deleteSelectedFaces(nodeIds = selectedNodes) {
-  const selSet = new Set(nodeIds);
-  const keep = [];
-  let removed = 0;
-  for (let f = 0; f < doc.faces.length; f++) {
-    const fv = doc.faces[f];
-    if (fv.length >= 3 && fv.every(vi => selSet.has(vi))) {
-      removed++;
-    } else {
-      keep.push(fv);
-    }
-  }
-  if (removed === 0) {
-    showToast('Select all nodes of a polygon surface to delete its skin');
-    return { ok: false, removed: 0 };
-  }
-  pushUndoSnapshot();
-  doc.faces = keep;
-  hoveredFace = -1;
-  rebuildVisuals();
-  markDirty();
-  showToast(`Deleted ${removed} polygon surface${removed === 1 ? '' : 's'} (nodes kept)`);
-  return { ok: true, removed };
-}
-
-function weldDuplicateNodes({ tol = null, silent = false, recordUndo = true } = {}) {
-  const V = doc.vertices.length;
-  if (V < 2) return { ok: true, merged: 0, removedFaces: 0 };
-
-  const effTol = (typeof tol === 'number' && tol > 0)
-    ? tol
-    : Math.min(0.01, Math.max(1e-3, (doc.avgEdgeLen || 0.4) * 0.03));
-  const tolSq = effTol * effTol;
-
-  // Union-Find over vertices within effTol distance
-  const parent = new Int32Array(V);
-  for (let i = 0; i < V; i++) parent[i] = i;
-  const find = (x) => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]];
-      x = parent[x];
-    }
-    return x;
-  };
-  const unite = (a, b) => {
-    const ra = find(a), rb = find(b);
-    if (ra === rb) return false;
-    if (ra < rb) parent[rb] = ra;
-    else parent[ra] = rb;
-    return true;
-  };
-
-  let merged = 0;
-  for (let i = 0; i < V; i++) {
-    const vi = doc.vertices[i];
-    for (let j = i + 1; j < V; j++) {
-      const vj = doc.vertices[j];
-      const dx = vi.x - vj.x;
-      if (Math.abs(dx) > effTol) continue;
-      const dy = vi.y - vj.y;
-      if (Math.abs(dy) > effTol) continue;
-      const dz = vi.z - vj.z;
-      if (dx * dx + dy * dy + dz * dz <= tolSq) {
-        if (unite(i, j)) merged++;
-      }
-    }
-  }
-
-  if (merged === 0) {
-    if (!silent) showToast(`No duplicate nodes found (tol=${effTol.toFixed(4)}) ✓`);
-    return { ok: true, merged: 0, removedFaces: 0, tol: effTol };
-  }
-
-  if (recordUndo) pushUndoSnapshot();
-
-  // Build averaged vertex positions per cluster & old->new index map
-  const clusterMap = new Map();
-  const nextVerts = [];
-  const oldToNew = new Int32Array(V);
-
-  for (let i = 0; i < V; i++) {
-    const root = find(i);
-    let entry = clusterMap.get(root);
-    if (!entry) {
-      entry = { newId: nextVerts.length, sum: new THREE.Vector3(), count: 0 };
-      clusterMap.set(root, entry);
-      nextVerts.push(entry.sum);
-    }
-    entry.sum.add(doc.vertices[i]);
-    entry.count++;
-    oldToNew[i] = entry.newId;
-  }
-  for (const entry of clusterMap.values()) {
-    entry.sum.divideScalar(entry.count);
-  }
-
-  // Remap faces and drop collapsed/duplicate polygons
-  const nextFaces = [];
-  const seenFaces = new Set();
-  let removedFaces = 0;
-  for (let f = 0; f < doc.faces.length; f++) {
-    const fv = doc.faces[f];
-    const mapped = [];
-    for (let k = 0; k < fv.length; k++) {
-      const ni = oldToNew[fv[k]];
-      if (mapped.length === 0 || mapped[mapped.length - 1] !== ni) mapped.push(ni);
-    }
-    if (mapped.length > 1 && mapped[mapped.length - 1] === mapped[0]) mapped.pop();
-    if (mapped.length < 3 || new Set(mapped).size < 3) {
-      removedFaces++;
-      continue;
-    }
-    const fKey = mapped.slice().sort((a, b) => a - b).join('_');
-    if (seenFaces.has(fKey)) {
-      removedFaces++;
-      continue;
-    }
-    seenFaces.add(fKey);
-    nextFaces.push(mapped);
-  }
-
-  // Remap freeLines
-  const nextLines = [];
-  const seenLines = new Set();
-  for (let i = 0; i < doc.freeLines.length; i++) {
-    const u = oldToNew[doc.freeLines[i][0]];
-    const v = oldToNew[doc.freeLines[i][1]];
-    if (u === v) continue;
-    const lKey = u < v ? `${u}_${v}` : `${v}_${u}`;
-    if (!seenLines.has(lKey)) {
-      seenLines.add(lKey);
-      nextLines.push([u, v]);
-    }
-  }
-
-  // Remap NamedSets
-  const nextNamed = {};
-  for (const [k, arr] of Object.entries(doc.namedSets)) {
-    if (isBuiltinNamedSet(k)) continue;
-    const set = new Set();
-    for (const vi of arr) if (vi >= 0 && vi < V) set.add(oldToNew[vi]);
-    nextNamed[k] = Array.from(set).sort((a, b) => a - b);
-  }
-
-  // Remap selection
-  const nextSel = new Set();
-  for (const vi of selectedNodes) if (vi >= 0 && vi < V) nextSel.add(oldToNew[vi]);
-  selectedNodes.clear();
-  for (const ni of nextSel) selectedNodes.add(ni);
-
-  doc.vertices = nextVerts;
-  doc.faces = nextFaces;
-  doc.freeLines = nextLines;
-  doc.namedSets = nextNamed;
-  hoveredNode = hoveredLink = hoveredFace = -1;
-  rebuildVisuals();
-  if (recordUndo) markDirty();
-
-  if (!silent) {
-    showToast(`Welded ${merged} duplicate node${merged === 1 ? '' : 's'}${removedFaces > 0 ? `, dropped ${removedFaces} sliver face${removedFaces === 1 ? '' : 's'}` : ''}`);
-  }
-  return { ok: true, merged, removedFaces, tol: effTol };
-}
-
-function fixFaceWinding({ silent = false, recordUndo = true } = {}) {
-  const F = doc.faces.length;
-  if (F === 0) return { ok: true, flipped: 0, components: 0 };
-
-  // Build undirected edge -> list of { f, dir } (+1 if min->max, -1 if max->min)
-  const edgeInc = new Map();
-  for (let f = 0; f < F; f++) {
-    const fv = doc.faces[f];
-    const k = fv.length;
-    for (let i = 0; i < k; i++) {
-      const u = fv[i], v = fv[(i + 1) % k];
-      const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-      const dir = u < v ? 1 : -1;
-      let list = edgeInc.get(key);
-      if (!list) { list = []; edgeInc.set(key, list); }
-      list.push({ f, dir });
-    }
-  }
-
-  // Adjacency across manifold shared edges (2 incident faces)
-  const adj = Array.from({ length: F }, () => []);
-  for (const list of edgeInc.values()) {
-    if (list.length !== 2) continue;
-    const a = list[0], b = list[1];
-    if (a.f === b.f) continue;
-    const sameDir = a.dir === b.dir;
-    adj[a.f].push({ nb: b.f, flipRel: sameDir });
-    adj[b.f].push({ nb: a.f, flipRel: sameDir });
-  }
-
-  const meshCenter = new THREE.Vector3();
-  if (doc.vertices.length > 0) {
-    for (const v of doc.vertices) meshCenter.add(v);
-    meshCenter.divideScalar(doc.vertices.length);
-  }
-
-  const visited = new Uint8Array(F);
-  const shouldFlip = new Uint8Array(F);
-  let components = 0;
-  const cross = new THREE.Vector3();
-
-  for (let seed = 0; seed < F; seed++) {
-    if (visited[seed]) continue;
-    components++;
-    const compFaces = [];
-    const queue = [seed];
-    visited[seed] = 1;
-    shouldFlip[seed] = 0;
-
-    for (let qi = 0; qi < queue.length; qi++) {
-      const u = queue[qi];
-      compFaces.push(u);
-      for (const { nb, flipRel } of adj[u]) {
-        if (!visited[nb]) {
-          visited[nb] = 1;
-          shouldFlip[nb] = flipRel ? (1 - shouldFlip[u]) : shouldFlip[u];
-          queue.push(nb);
-        }
-      }
-    }
-
-    let openEdgeCount = 0;
-    const compSet = new Set(compFaces);
-    for (const f of compFaces) {
-      const fv = doc.faces[f];
-      for (let i = 0; i < fv.length; i++) {
-        const u = fv[i], v = fv[(i + 1) % fv.length];
-        const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-        const inc = edgeInc.get(key);
-        if (!inc || inc.length !== 2 || !compSet.has(inc[0].f) || !compSet.has(inc[1].f)) {
-          openEdgeCount++;
-        }
-      }
-    }
-
-    let vol6 = 0;
-    let radialScore = 0;
-    for (const f of compFaces) {
-      const rawFv = doc.faces[f];
-      if (rawFv.length < 3) continue;
-      const fv = shouldFlip[f] ? rawFv.slice().reverse() : rawFv;
-      const basis = fv.length > 3 ? buildFacet2DBasis(fv) : null;
-      const tris = fv.length === 3
-        ? [[fv[0], fv[1], fv[2]]]
-        : (basis ? earClipFacet(fv, basis) : Array.from({ length: fv.length - 2 }, (_, k) => [fv[0], fv[k + 1], fv[k + 2]]));
-
-      for (const [a, b, c] of tris) {
-        const v0 = doc.vertices[a], v1 = doc.vertices[b], v2 = doc.vertices[c];
-        cross.crossVectors(v1, v2);
-        vol6 += v0.dot(cross);
-      }
-      const { centroid, normal } = computePolygonPlane(fv);
-      radialScore += normal.dot(centroid.clone().sub(meshCenter));
-    }
-
-    const invertComponent = (openEdgeCount === 0 && Math.abs(vol6) > 1e-6)
-      ? (vol6 < 0)
-      : (radialScore < 0);
-
-    if (invertComponent) {
-      for (const f of compFaces) shouldFlip[f] = 1 - shouldFlip[f];
-    }
-  }
-
-  let flipped = 0;
-  for (let f = 0; f < F; f++) if (shouldFlip[f]) flipped++;
-
-  if (flipped > 0) {
-    if (recordUndo) pushUndoSnapshot();
-    for (let f = 0; f < F; f++) {
-      if (shouldFlip[f]) doc.faces[f].reverse();
-    }
-    rebuildVisuals();
-    if (recordUndo) markDirty();
-  }
-
-  if (!silent) {
-    showToast(
-      flipped > 0
-        ? `Fixed winding on ${flipped} inverted face${flipped === 1 ? '' : 's'}`
-        : 'All face normals are consistently outward ✓'
-    );
-  }
-  return { ok: true, flipped, components };
-}
-
-function scaleNodes(factor = 1.1, nodeIds = selectedNodes) {
-  const list = Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length);
-  if (list.length < 2) {
-    showToast('Select at least 2 nodes to scale');
-    return { ok: false, error: 'need_2_nodes' };
-  }
-  const f = Number(factor);
-  if (!Number.isFinite(f) || Math.abs(f) < 1e-6) {
-    showToast('Enter a non-zero scale factor');
-    return { ok: false, error: 'invalid_factor' };
-  }
-  pushUndoSnapshot();
-  const bary = new THREE.Vector3();
-  for (const vi of list) bary.add(doc.vertices[vi]);
-  bary.divideScalar(list.length);
-
-  for (const vi of list) {
-    doc.vertices[vi].sub(bary).multiplyScalar(f).add(bary);
-  }
-  updateAllTransformsAndColors();
-  markDirty();
-  showToast(`Scaled ${list.length} nodes by ${f.toFixed(2)}× at barycenter`);
-  return { ok: true, count: list.length, factor: f };
-}
-
-function fitBestPlane(nodeIds) {
-  const list = Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length);
-  if (list.length < 3) return null;
-  const centroid = new THREE.Vector3();
-  for (const vi of list) centroid.add(doc.vertices[vi]);
-  centroid.divideScalar(list.length);
-
-  // 3x3 symmetric covariance matrix
-  const a = [
-    [0, 0, 0],
-    [0, 0, 0],
-    [0, 0, 0]
-  ];
-  for (const vi of list) {
-    const dx = doc.vertices[vi].x - centroid.x;
-    const dy = doc.vertices[vi].y - centroid.y;
-    const dz = doc.vertices[vi].z - centroid.z;
-    a[0][0] += dx * dx; a[0][1] += dx * dy; a[0][2] += dx * dz;
-    a[1][1] += dy * dy; a[1][2] += dy * dz;
-    a[2][2] += dz * dz;
-  }
-  a[1][0] = a[0][1]; a[2][0] = a[0][2]; a[2][1] = a[1][2];
-
-  // Jacobi eigenvalue iteration for 3x3 symmetric matrix
-  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  for (let sweep = 0; sweep < 15; sweep++) {
-    let p = 0, q = 1, maxOff = Math.abs(a[0][1]);
-    if (Math.abs(a[0][2]) > maxOff) { p = 0; q = 2; maxOff = Math.abs(a[0][2]); }
-    if (Math.abs(a[1][2]) > maxOff) { p = 1; q = 2; maxOff = Math.abs(a[1][2]); }
-    if (maxOff < 1e-12) break;
-
-    const app = a[p][p], aqq = a[q][q], apq = a[p][q];
-    const tau = (aqq - app) / (2 * apq);
-    const t = tau >= 0 ? 1 / (tau + Math.sqrt(1 + tau * tau)) : -1 / (-tau + Math.sqrt(1 + tau * tau));
-    const c = 1 / Math.sqrt(1 + t * t);
-    const s = t * c;
-
-    a[p][p] = app - t * apq;
-    a[q][q] = aqq + t * apq;
-    a[p][q] = a[q][p] = 0;
-    const r = 3 - p - q;
-    const arp = a[r][p], arq = a[r][q];
-    a[r][p] = a[p][r] = c * arp - s * arq;
-    a[r][q] = a[q][r] = s * arp + c * arq;
-
-    for (let i = 0; i < 3; i++) {
-      const vip = v[i][p], viq = v[i][q];
-      v[i][p] = c * vip - s * viq;
-      v[i][q] = s * vip + c * viq;
-    }
-  }
-
-  let minIdx = 0;
-  if (a[1][1] < a[minIdx][minIdx]) minIdx = 1;
-  if (a[2][2] < a[minIdx][minIdx]) minIdx = 2;
-  const normal = new THREE.Vector3(v[0][minIdx], v[1][minIdx], v[2][minIdx]).normalize();
-  return { centroid, normal, list };
-}
-
-function coplanarizeNodes(nodeIds = selectedNodes) {
-  const fit = fitBestPlane(nodeIds);
-  if (!fit) {
-    showToast('Select 3+ nodes to coplanarize');
-    return { ok: false, error: 'need_3_nodes' };
-  }
-  pushUndoSnapshot();
-  const d = new THREE.Vector3();
-  let maxMove = 0;
-  for (const vi of fit.list) {
-    d.subVectors(doc.vertices[vi], fit.centroid);
-    const dist = d.dot(fit.normal);
-    if (Math.abs(dist) > maxMove) maxMove = Math.abs(dist);
-    doc.vertices[vi].addScaledVector(fit.normal, -dist);
-  }
-  updateAllTransformsAndColors();
-  markDirty();
-  showToast(`Coplanarized ${fit.list.length} nodes (max Δ=${maxMove.toFixed(4)})`);
-  return { ok: true, count: fit.list.length, maxDelta: +maxMove.toFixed(5) };
-}
-
-function extractOrderedCoplanarLoop(nodeIds) {
-  const selSet = new Set(nodeIds);
-  const fullFaces = [];
-  for (let f = 0; f < doc.faces.length; f++) {
-    if (doc.faces[f].length >= 3 && doc.faces[f].every(vi => selSet.has(vi))) {
-      fullFaces.push(f);
-    }
-  }
-
-  // Case 1: Extract outer CCW boundary of selected face(s)
-  if (fullFaces.length > 0) {
-    const dirCount = new Map();
-    for (const f of fullFaces) {
-      const fv = doc.faces[f];
-      for (let i = 0; i < fv.length; i++) {
-        const u = fv[i], v = fv[(i + 1) % fv.length];
-        const revKey = `${v}_${u}`;
-        if ((dirCount.get(revKey) || 0) > 0) dirCount.set(revKey, dirCount.get(revKey) - 1);
-        else dirCount.set(`${u}_${v}`, (dirCount.get(`${u}_${v}`) || 0) + 1);
-      }
-    }
-    const nextMap = new Map();
-    for (const [key, cnt] of dirCount.entries()) {
-      if (cnt <= 0) continue;
-      const [u, v] = key.split('_').map(Number);
-      nextMap.set(u, v);
-    }
-    if (nextMap.size >= 3) {
-      const start = nextMap.keys().next().value;
-      const loop = [start];
-      let cur = nextMap.get(start);
-      let guard = 0;
-      while (cur !== undefined && cur !== start && guard++ < nextMap.size + 2) {
-        loop.push(cur);
-        cur = nextMap.get(cur);
-      }
-      if (cur === start && loop.length >= 3) {
-        const { centroid, normal } = computePolygonPlane(loop);
-        return { loop, fullFaces, centroid, normal };
-      }
-    }
-  }
-
-  // Case 2: No full face — order coplanar nodes angularly around centroid
-  const check = areNodesCoplanar(selSet);
-  if (!check.coplanar || !check.normal) return null;
-  const normal = check.normal.clone();
-  if (normal.dot(check.centroid) < 0) normal.negate();
-  const ref = Math.abs(normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-  const tx = new THREE.Vector3().crossVectors(ref, normal).normalize();
-  const ty = new THREE.Vector3().crossVectors(normal, tx).normalize();
-
-  const sorted = Array.from(selSet).map(vi => {
-    const d = new THREE.Vector3().subVectors(doc.vertices[vi], check.centroid);
-    return { vi, ang: Math.atan2(d.dot(ty), d.dot(tx)) };
-  }).sort((a, b) => a.ang - b.ang).map(x => x.vi);
-
-  return { loop: sorted, fullFaces: [], centroid: check.centroid, normal };
-}
-
-function computeAvgIntraNodeDist(loop) {
-  if (!loop || loop.length < 2) return doc.avgEdgeLen || 0.4;
-  let sum = 0;
-  for (let i = 0; i < loop.length; i++) {
-    sum += doc.vertices[loop[i]].distanceTo(doc.vertices[loop[(i + 1) % loop.length]]);
-  }
-  return sum / loop.length;
-}
-
-function extrudeTriangularized(nodeIds = selectedNodes, opts = {}) {
-  const info = extractOrderedCoplanarLoop(nodeIds);
-  if (!info || info.loop.length < 3) {
-    showToast('Select 3+ coplanar nodes forming a loop or facet');
-    return { ok: false, error: 'invalid_coplanar_selection' };
-  }
-
-  const segments = Math.max(1, Math.min(32, parseInt(opts.segments ?? 2, 10) || 2));
-  const twistDeg = Number.isFinite(Number(opts.twistAngle)) ? Number(opts.twistAngle) : 60;
-  const distance = Number.isFinite(Number(opts.distance))
-    ? Number(opts.distance)
-    : computeAvgIntraNodeDist(info.loop);
-
-  pushUndoSnapshot();
-
-  const { loop, fullFaces, centroid, normal } = info;
-  const k = loop.length;
-  const removeFaceSet = new Set(fullFaces);
-  const nextFaces = doc.faces.filter((_, idx) => !removeFaceSet.has(idx));
-
-  const rings = [loop.slice()];
-  const twistRadTotal = THREE.MathUtils.degToRad(twistDeg);
-
-  for (let s = 1; s <= segments; s++) {
-    const t = s / segments;
-    const qRot = new THREE.Quaternion().setFromAxisAngle(normal, twistRadTotal * t);
-    const ring = [];
-    for (let i = 0; i < k; i++) {
-      const baseV = doc.vertices[loop[i]];
-      const pt = baseV.clone().sub(centroid).applyQuaternion(qRot).add(centroid).addScaledVector(normal, distance * t);
-      const nid = doc.vertices.length;
-      doc.vertices.push(pt);
-      ring.push(nid);
-    }
-    rings.push(ring);
-
-    // Triangulate strip between rings[s - 1] and rings[s] using shorter diagonal
-    const prevR = rings[s - 1];
-    for (let i = 0; i < k; i++) {
-      const a0 = prevR[i];
-      const b0 = prevR[(i + 1) % k];
-      const a1 = ring[i];
-      const b1 = ring[(i + 1) % k];
-      const d1 = doc.vertices[a0].distanceToSquared(doc.vertices[b1]);
-      const d2 = doc.vertices[b0].distanceToSquared(doc.vertices[a1]);
-      if (d1 <= d2) {
-        nextFaces.push([a0, b0, b1], [a0, b1, a1]);
-      } else {
-        nextFaces.push([a0, b0, a1], [b0, b1, a1]);
-      }
-    }
-  }
-
-  // Cap top ring
-  const topRing = rings[rings.length - 1];
-  nextFaces.push(topRing.slice());
-
-  doc.faces = nextFaces;
-  selectedNodes.clear();
-  for (const vi of topRing) selectedNodes.add(vi);
-  hoveredNode = hoveredLink = hoveredFace = -1;
-  rebuildVisuals();
-  markDirty();
-
-  showToast(`Extruded ${segments} segs (${twistDeg}°, d=${distance.toFixed(3)})`);
-  return { ok: true, segments, twistAngle: twistDeg, distance, topRing };
-}
-
 function deleteNodes(nodeIds = selectedNodes) {
   const delSet = new Set(Array.from(nodeIds).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length));
   if (delSet.size === 0) {
@@ -2042,9 +1279,6 @@ function deleteNodes(nodeIds = selectedNodes) {
     nextNamed[k] = arr.map(vi => oldToNew.get(vi)).filter(vi => vi !== undefined);
   }
   doc.namedSets = nextNamed;
-  doc.freeLines = (doc.freeLines || [])
-    .map(([u, v]) => [oldToNew.get(u), oldToNew.get(v)])
-    .filter(([u, v]) => u !== undefined && v !== undefined && u !== v);
 
   selectedNodes.clear();
   hoveredNode = -1;
@@ -2347,25 +1581,6 @@ function splitLink(partsOrNodes = 2, maybeNodeIds = selectedNodes) {
       }
     }
     if (changed) doc.faces[f] = nextFv;
-  }
-
-  // Also split any standalone freeLines matching the split edges
-  if (doc.freeLines.length > 0) {
-    const nextFreeLines = [];
-    for (let i = 0; i < doc.freeLines.length; i++) {
-      const [u, v] = doc.freeLines[i];
-      const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-      const mids = edgeMidsMap.get(key);
-      if (mids && mids.length > 0) {
-        const chain = u < v ? [u, ...mids, v] : [u, ...mids.slice().reverse(), v];
-        for (let c = 0; c < chain.length - 1; c++) {
-          nextFreeLines.push([chain[c], chain[c + 1]]);
-        }
-      } else {
-        nextFreeLines.push([u, v]);
-      }
-    }
-    doc.freeLines = nextFreeLines;
   }
 
   selectedNodes.clear();
@@ -2736,306 +1951,6 @@ function pairTrianglesToQuads(tris, pts2D, boundaryEdgeKeys) {
  * triangles via hexagonal lattice + Constrained Delaunay + Laplacian relaxation;
  * 4 = balanced quad pairing) across every fully selected 4+-sided polygon.
  */
-function computeConvexHull2D(items) {
-  // items: Array<{ vi, p: [x, y] }> -> returns CCW hull items
-  if (items.length <= 3) return items.slice();
-  const sorted = items.slice().sort((a, b) => (a.p[0] - b.p[0]) || (a.p[1] - b.p[1]));
-  const lower = [];
-  for (const it of sorted) {
-    while (lower.length >= 2 && cross2D(lower[lower.length - 2].p, lower[lower.length - 1].p, it.p) <= 1e-9) {
-      lower.pop();
-    }
-    lower.push(it);
-  }
-  const upper = [];
-  for (let i = sorted.length - 1; i >= 0; i--) {
-    const it = sorted[i];
-    while (upper.length >= 2 && cross2D(upper[upper.length - 2].p, upper[upper.length - 1].p, it.p) <= 1e-9) {
-      upper.pop();
-    }
-    upper.push(it);
-  }
-  lower.pop();
-  upper.pop();
-  return lower.concat(upper);
-}
-
-function findClosedEdgeLoopInSelection(validSet) {
-  const adj = new Map();
-  for (const vi of validSet) adj.set(vi, []);
-  for (let e = 0; e < doc.edges.length; e++) {
-    const [u, v] = doc.edges[e];
-    if (validSet.has(u) && validSet.has(v)) {
-      adj.get(u).push(v);
-      adj.get(v).push(u);
-    }
-  }
-  const deg2Nodes = Array.from(validSet).filter(vi => (adj.get(vi) || []).length === 2);
-  if (deg2Nodes.length < 3) return null;
-
-  const visited = new Set();
-  let bestLoop = null;
-  for (const start of deg2Nodes) {
-    if (visited.has(start)) continue;
-    const loop = [start];
-    visited.add(start);
-    let prev = start;
-    let cur = adj.get(start)[0];
-    let guard = 0;
-    while (cur !== start && guard++ < validSet.size + 2) {
-      if ((adj.get(cur) || []).length !== 2) { loop.length = 0; break; }
-      loop.push(cur);
-      visited.add(cur);
-      const nbs = adj.get(cur);
-      const nxt = nbs[0] === prev ? nbs[1] : nbs[0];
-      prev = cur;
-      cur = nxt;
-    }
-    if (cur === start && loop.length >= 3 && (!bestLoop || loop.length > bestLoop.length)) {
-      bestLoop = loop;
-    }
-  }
-  return bestLoop;
-}
-
-function buildPlaneBasisFromFit(centroid, normal) {
-  const n = normal.clone().normalize();
-  const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-  const tangentX = new THREE.Vector3().crossVectors(ref, n).normalize();
-  const tangentY = new THREE.Vector3().crossVectors(n, tangentX).normalize();
-  const project = (v3) => {
-    const d = new THREE.Vector3().subVectors(v3, centroid);
-    return [d.dot(tangentX), d.dot(tangentY)];
-  };
-  return { centroid, normal: n, tangentX, tangentY, project };
-}
-
-function splitArbitrarySelectionInPolys(selSet, sides) {
-  const validNodes = Array.from(selSet).filter(i => Number.isInteger(i) && i >= 0 && i < doc.vertices.length);
-  if (validNodes.length < 3) {
-    showToast('Select at least 3 nodes for SplitInPolys');
-    return { ok: false, splitFacets: 0, addedNodes: 0, polysCreated: 0 };
-  }
-  const validSet = new Set(validNodes);
-
-  let loop = null;
-  let removeFaceIndices = new Set();
-  let extraInteriorIds = [];
-
-  // 1) Check if selected faces form a patch with a single outer boundary
-  const selFaceIdx = [];
-  for (let f = 0; f < doc.faces.length; f++) {
-    if (doc.faces[f].length >= 3 && doc.faces[f].every(vi => validSet.has(vi))) {
-      selFaceIdx.push(f);
-    }
-  }
-  if (selFaceIdx.length > 0) {
-    const info = extractOrderedCoplanarLoop(validSet);
-    if (info && info.loop.length >= 3 && info.fullFaces.length > 0) {
-      loop = info.loop;
-      removeFaceIndices = new Set(info.fullFaces);
-    }
-  }
-
-  // 2) Otherwise check if selected nodes form a closed edge/freeLine cycle
-  if (!loop) {
-    const edgeLoop = findClosedEdgeLoopInSelection(validSet);
-    if (edgeLoop && edgeLoop.length >= 3) {
-      loop = edgeLoop;
-      const loopSet = new Set(loop);
-      extraInteriorIds = validNodes.filter(vi => !loopSet.has(vi));
-    }
-  }
-
-  // 3) Fallback: project arbitrary node selection onto best-fit plane & take 2D convex hull
-  let basis = null;
-  if (!loop) {
-    const fit = fitBestPlane(validNodes);
-    if (!fit) {
-      showToast('Could not fit a plane to selected nodes');
-      return { ok: false, splitFacets: 0, addedNodes: 0, polysCreated: 0 };
-    }
-    const n = fit.normal.clone();
-    if (fit.centroid.lengthSq() > 1e-8 && n.dot(fit.centroid) < 0) n.negate();
-    basis = buildPlaneBasisFromFit(fit.centroid, n);
-    const items = validNodes.map(vi => ({ vi, p: basis.project(doc.vertices[vi]) }));
-    const hull = computeConvexHull2D(items);
-    if (hull.length < 3) {
-      showToast('Selected nodes are collinear — need 3+ non-collinear nodes');
-      return { ok: false, splitFacets: 0, addedNodes: 0, polysCreated: 0 };
-    }
-    loop = hull.map(it => it.vi);
-    const hullSet = new Set(loop);
-    extraInteriorIds = validNodes.filter(vi => !hullSet.has(vi));
-  } else {
-    const fit = fitBestPlane(loop);
-    const polyPlane = computePolygonPlane(loop);
-    const n = (polyPlane.normal.lengthSq() > 1e-10 ? polyPlane.normal : fit.normal).clone().normalize();
-    if (removeFaceIndices.size === 0 && fit.centroid.lengthSq() > 1e-8 && n.dot(fit.centroid) < 0) {
-      n.negate();
-    }
-    basis = buildPlaneBasisFromFit(fit ? fit.centroid : polyPlane.centroid, n);
-  }
-
-  const k = loop.length;
-  const poly2D = loop.map(vi => basis.project(doc.vertices[vi]));
-  let signedArea = 0;
-  let perimeter = 0;
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (let i = 0; i < k; i++) {
-    const a = poly2D[i], b = poly2D[(i + 1) % k];
-    signedArea += a[0] * b[1] - b[0] * a[1];
-    perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (a[0] < minX) minX = a[0];
-    if (a[0] > maxX) maxX = a[0];
-    if (a[1] < minY) minY = a[1];
-    if (a[1] > maxY) maxY = a[1];
-  }
-  const wasReversed = signedArea < 0;
-  const workFv = wasReversed ? loop.slice().reverse() : loop.slice();
-  const workPoly2D = wasReversed ? poly2D.slice().reverse() : poly2D.slice();
-  const h = Math.max(1e-4, perimeter / k);
-
-  const pts2D = workPoly2D.map(p => [p[0], p[1]]);
-  const localToGlobal = workFv.slice();
-
-  // Preserve any user-selected interior nodes strictly inside the boundary
-  for (const vi of extraInteriorIds) {
-    const p2 = basis.project(doc.vertices[vi]);
-    if (pointInPoly2D(p2, workPoly2D) && minDistToPolyBoundary2D(p2, workPoly2D) > 1e-4) {
-      pts2D.push(p2);
-      localToGlobal.push(vi);
-    }
-  }
-  const fixedCount = pts2D.length;
-
-  // Generate balanced interior lattice
-  const margin = 0.52 * h;
-  const dx = h;
-  const dy = sides === 4 ? h : h * (Math.sqrt(3) / 2);
-  const rowStart = Math.floor(minY / dy) - 1;
-  const rowEnd = Math.ceil(maxY / dy) + 1;
-  const colStart = Math.floor(minX / dx) - 1;
-  const colEnd = Math.ceil(maxX / dx) + 1;
-
-  for (let row = rowStart; row <= rowEnd; row++) {
-    const y = row * dy;
-    const xOff = (sides === 3 && (Math.abs(row) % 2 === 1)) ? dx * 0.5 : 0;
-    for (let col = colStart; col <= colEnd; col++) {
-      const p = [col * dx + xOff, y];
-      if (!pointInPoly2D(p, workPoly2D)) continue;
-      if (minDistToPolyBoundary2D(p, workPoly2D) < margin) continue;
-      let tooClose = false;
-      for (let j = k; j < pts2D.length; j++) {
-        if (Math.hypot(p[0] - pts2D[j][0], p[1] - pts2D[j][1]) < 0.45 * h) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (!tooClose) pts2D.push(p);
-    }
-  }
-
-  if (pts2D.length === k && k >= 4 && pointInPoly2D([0, 0], workPoly2D) && minDistToPolyBoundary2D([0, 0], workPoly2D) >= 0.45 * h) {
-    pts2D.push([0, 0]);
-  }
-
-  const boundaryEdgeKeys = new Set();
-  for (let i = 0; i < k; i++) {
-    const u = i, v = (i + 1) % k;
-    boundaryEdgeKeys.add(u < v ? `${u}_${v}` : `${v}_${u}`);
-  }
-
-  const localTris = earClipFacet(workFv, basis).map(tri => tri.map(vi => workFv.indexOf(vi)));
-  for (const tri of localTris) {
-    if (cross2D(pts2D[tri[0]], pts2D[tri[1]], pts2D[tri[2]]) < 0) {
-      const tmp = tri[1]; tri[1] = tri[2]; tri[2] = tmp;
-    }
-  }
-
-  for (let pid = k; pid < pts2D.length; pid++) {
-    const p = pts2D[pid];
-    for (let t = 0; t < localTris.length; t++) {
-      const [a, b, c] = localTris[t];
-      if (!pointInTri2D(p, pts2D[a], pts2D[b], pts2D[c], 1e-7)) continue;
-      const sub = [];
-      if (cross2D(pts2D[a], pts2D[b], p) > 1e-8) sub.push([a, b, pid]);
-      if (cross2D(pts2D[b], pts2D[c], p) > 1e-8) sub.push([b, c, pid]);
-      if (cross2D(pts2D[c], pts2D[a], p) > 1e-8) sub.push([c, a, pid]);
-      if (sub.length >= 2) localTris.splice(t, 1, ...sub);
-      break;
-    }
-  }
-
-  lawsonDelaunayFlip(localTris, pts2D, boundaryEdgeKeys);
-
-  // Relax only newly generated lattice points, keeping user-selected nodes anchored
-  if (pts2D.length > fixedCount) {
-    for (let iter = 0; iter < 6; iter++) {
-      const adj = Array.from({ length: pts2D.length }, () => new Set());
-      for (const [a, b, c] of localTris) {
-        adj[a].add(b); adj[a].add(c);
-        adj[b].add(a); adj[b].add(c);
-        adj[c].add(a); adj[c].add(b);
-      }
-      const nextPts = new Map();
-      for (let pid = fixedCount; pid < pts2D.length; pid++) {
-        const nbs = Array.from(adj[pid]);
-        if (nbs.length === 0) continue;
-        let sx = 0, sy = 0;
-        for (const nb of nbs) { sx += pts2D[nb][0]; sy += pts2D[nb][1]; }
-        const nx = pts2D[pid][0] * 0.4 + (sx / nbs.length) * 0.6;
-        const ny = pts2D[pid][1] * 0.4 + (sy / nbs.length) * 0.6;
-        if (pointInPoly2D([nx, ny], workPoly2D)) nextPts.set(pid, [nx, ny]);
-      }
-      for (const [pid, np] of nextPts.entries()) pts2D[pid] = np;
-      lawsonDelaunayFlip(localTris, pts2D, boundaryEdgeKeys);
-    }
-  }
-
-  const finalLocalPolys = sides === 4
-    ? pairTrianglesToQuads(localTris, pts2D, boundaryEdgeKeys)
-    : localTris;
-
-  pushUndoSnapshot();
-
-  const addedNodeIds = [];
-  for (let pid = fixedCount; pid < pts2D.length; pid++) {
-    const [px, py] = pts2D[pid];
-    const v3 = basis.centroid.clone()
-      .addScaledVector(basis.tangentX, px)
-      .addScaledVector(basis.tangentY, py);
-    const gid = doc.vertices.length;
-    doc.vertices.push(v3);
-    localToGlobal.push(gid);
-    addedNodeIds.push(gid);
-  }
-
-  const nextFaces = doc.faces.filter((_, idx) => !removeFaceIndices.has(idx));
-  const createdEdgeKeys = new Set();
-  for (const lp of finalLocalPolys) {
-    const gp = lp.map(li => localToGlobal[li]);
-    if (wasReversed) gp.reverse();
-    nextFaces.push(gp);
-    for (let i = 0; i < gp.length; i++) {
-      const u = gp[i], v = gp[(i + 1) % gp.length];
-      createdEdgeKeys.add(u < v ? `${u}_${v}` : `${v}_${u}`);
-    }
-  }
-
-  doc.faces = nextFaces;
-  // Clean up standalone freeLines that are now edges of the new polygons
-  doc.freeLines = doc.freeLines.filter(([u, v]) => !createdEdgeKeys.has(u < v ? `${u}_${v}` : `${v}_${u}`));
-
-  for (const gid of addedNodeIds) selectedNodes.add(gid);
-  hoveredNode = hoveredLink = hoveredFace = -1;
-  rebuildVisuals();
-  markDirty();
-
-  showToast(`SplitInPolys(${sides}): selection → ${finalLocalPolys.length} polys (+${addedNodeIds.length} nodes)`);
-  return { ok: true, sides, splitFacets: 1, addedNodes: addedNodeIds.length, polysCreated: finalLocalPolys.length, newNodes: addedNodeIds };
-}
-
 function splitInPolys(selectionOrSides = selectedNodes, maybeSides = 3) {
   let nodeIds = selectedNodes;
   let sides = 3;
@@ -3061,7 +1976,8 @@ function splitInPolys(selectionOrSides = selectedNodes, maybeSides = 3) {
   }
 
   if (fullFaces.length === 0) {
-    return splitArbitrarySelectionInPolys(selSet, sides);
+    showToast('Select all vertices of a 4+-sided polygon for SplitInPolys');
+    return { ok: false, splitFacets: 0, addedNodes: 0, polysCreated: 0 };
   }
 
   pushUndoSnapshot();
@@ -3639,38 +2555,7 @@ elBtnSplitInPolys.addEventListener('click', () => {
 });
 elBtnSplitFacetTris.addEventListener('click', () => splitFacetToTriangles());
 document.getElementById('btn-delete-nodes').addEventListener('click', () => deleteNodes());
-elBtnAddBarycenter.addEventListener('click', () => addBaricenter());
-elBtnAddLine.addEventListener('click', () => addLine());
-if (elBtnRedrawSkin) elBtnRedrawSkin.addEventListener('click', () => redrawSkin());
-if (elBtnDeleteSkin) elBtnDeleteSkin.addEventListener('click', () => deleteSelectedFaces());
-if (elBtnWeldDups) elBtnWeldDups.addEventListener('click', () => weldDuplicateNodes());
-if (elBtnFixWinding) elBtnFixWinding.addEventListener('click', () => fixFaceWinding());
-document.getElementById('btn-scale-nodes').addEventListener('click', () => {
-  scaleNodes(parseFloat(elScaleFactor.value) || 1.1);
-});
-elBtnCoplanarize.addEventListener('click', () => coplanarizeNodes());
-elBtnExtrudeTri.addEventListener('click', () => {
-  const info = extractOrderedCoplanarLoop(selectedNodes);
-  if (!info) {
-    showToast('Select 3+ coplanar nodes first');
-    return;
-  }
-  const avgDist = computeAvgIntraNodeDist(info.loop);
-  elExtSegments.value = '2';
-  elExtTwist.value = '60';
-  elExtDistance.value = avgDist.toFixed(3);
-  elExtInfo.textContent = `Loop of ${info.loop.length} coplanar nodes (avg intra-node dist: ${avgDist.toFixed(3)}).`;
-  openModal('modal-extrude-tri');
-  elExtSegments.focus();
-});
-document.getElementById('btn-ext-confirm').addEventListener('click', () => {
-  const res = extrudeTriangularized(selectedNodes, {
-    segments: parseInt(elExtSegments.value, 10) || 2,
-    twistAngle: parseFloat(elExtTwist.value) || 0,
-    distance: parseFloat(elExtDistance.value)
-  });
-  if (res.ok) closeModal('modal-extrude-tri');
-});
+elBtnAddBarycenter.addEventListener('click', () => addBaricenterVertex());
 document.getElementById('btn-coplanar-check').addEventListener('click', () => coPlanarityCheck());
 document.getElementById('btn-coplanar-add').addEventListener('click', () => addCoPlanarLink());
 document.getElementById('btn-coplanar-del').addEventListener('click', () => deleteCoPlanarLinks());
@@ -3752,14 +2637,6 @@ function buildAiStudioContext() {
       '{"op":"split_facet_to_triangles","nodes":[0,1,2,3]}',
       '{"op":"delete_nodes","nodes":[0]}',
       '{"op":"add_baricenter_vertex","nodes":[0,1,2]}',
-      '{"op":"add_line","nodes":[0,1]}',
-      '{"op":"redraw_skin"}',
-      '{"op":"delete_selected_faces","nodes":[0,1,2]}',
-      '{"op":"weld_duplicates","tol":0.005}',
-      '{"op":"fix_winding"}',
-      '{"op":"scale_nodes","factor":1.1,"nodes":[0,1,2]}',
-      '{"op":"coplanarize_nodes","nodes":[0,1,2,3]}',
-      '{"op":"extrude_triangularized","segments":2,"twistAngle":60,"distance":0.4,"nodes":[0,1,2,3]}',
       '{"op":"coplanarity_check"}',
       '{"op":"add_coplanar_link","nodes":[0,2]}',
       '{"op":"delete_coplanar_links","nodes":[0,1]}',
@@ -3821,51 +2698,10 @@ async function handleStudioAiAction(action) {
     return { ok: res.deletedNodes > 0, ...res };
   }
 
-  if (op === 'add_baricenter_vertex' || op === 'add_baricenter') {
+  if (op === 'add_baricenter_vertex') {
     const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
     const tol = typeof action.tol === 'number' ? action.tol : COPLANAR_PLANE_TOL;
-    return addBaricenter(nodes, tol);
-  }
-
-  if (op === 'add_line') {
-    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    return addLine(nodes);
-  }
-
-  if (op === 'redraw_skin') {
-    return redrawSkin();
-  }
-
-  if (op === 'delete_selected_faces') {
-    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    return deleteSelectedFaces(nodes);
-  }
-
-  if (op === 'weld_duplicates') {
-    return weldDuplicateNodes({ tol: typeof action.tol === 'number' ? action.tol : null });
-  }
-
-  if (op === 'fix_winding') {
-    return fixFaceWinding();
-  }
-
-  if (op === 'scale_nodes') {
-    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    return scaleNodes(action.factor ?? 1.1, nodes);
-  }
-
-  if (op === 'coplanarize_nodes') {
-    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    return coplanarizeNodes(nodes);
-  }
-
-  if (op === 'extrude_triangularized') {
-    const nodes = Array.isArray(action.nodes) ? action.nodes : selectedNodes;
-    return extrudeTriangularized(nodes, {
-      segments: action.segments ?? 2,
-      twistAngle: action.twistAngle ?? 60,
-      distance: action.distance
-    });
+    return addBaricenterVertex(nodes, tol);
   }
 
   if (op === 'add_named_set') {
@@ -4045,15 +2881,6 @@ async function boot() {
     splitFacetToTriangles,
     deleteNodes,
     addBaricenterVertex,
-    addBaricenter,
-    addLine,
-    redrawSkin,
-    deleteSelectedFaces,
-    weldDuplicateNodes,
-    fixFaceWinding,
-    scaleNodes,
-    coplanarizeNodes,
-    extrudeTriangularized,
     deleteCoPlanarLinks,
     addCoPlanarLink,
     coPlanarityCheck,
