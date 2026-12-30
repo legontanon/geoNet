@@ -82,6 +82,30 @@ def _build_dodecahedron_pentagons():
     return pentagons
 
 
+def _build_disdyakis_120_polys():
+    phi = (1.0 + math.sqrt(5.0)) / 2.0
+    r5 = (3.0 * phi + 1.0) / (phi * phi * math.sqrt(phi + 2.0))
+    r3 = (2.0 * phi + 1.0) / (phi * math.sqrt(3.0))
+    r2 = (2.0 * phi + 1.0) / (phi * phi)
+    max_r = max(r5, r3, r2)
+    k5, k3, k2 = r5 / max_r, r3 / max_r, r2 / max_r
+    ico_verts, ico_faces = _ico_base()
+    polys = []
+    for a, b, c in ico_faces:
+        va = _v_scale(ico_verts[a], k5)
+        vb = _v_scale(ico_verts[b], k5)
+        vc = _v_scale(ico_verts[c], k5)
+        vcen = _v_scale(_v_norm(_v_add(_v_add(ico_verts[a], ico_verts[b]), ico_verts[c])), k3)
+        mab = _v_scale(_v_norm(_v_add(ico_verts[a], ico_verts[b])), k2)
+        mbc = _v_scale(_v_norm(_v_add(ico_verts[b], ico_verts[c])), k2)
+        mca = _v_scale(_v_norm(_v_add(ico_verts[c], ico_verts[a])), k2)
+        polys.extend([
+            [va, mab, vcen], [mab, vb, vcen], [vb, mbc, vcen],
+            [mbc, vc, vcen], [vc, mca, vcen], [mca, va, vcen],
+        ])
+    return polys
+
+
 def _build_quad_cube_polys(segs: int):
     bases = [
         ((0, 0, 1), (1, 0, 0), (0, 1, 0)),
@@ -227,6 +251,7 @@ def introspect_mesh(mesh_id: str, levels_dir: Path, compact: bool = False) -> di
             True,
             1e4,
         ),
+        "disdyakis_120": lambda: (_build_disdyakis_120_polys(), True, 1e4),
         "cube_54": lambda: (_build_quad_cube_polys(3), True, 1e4),
         "cube_96": lambda: (_build_quad_cube_polys(4), True, 1e4),
     }

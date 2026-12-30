@@ -79,6 +79,84 @@
       font-size: 12px;
     }
     .ms-list-item:hover { border-color: #38bdf8; background: rgba(14, 165, 233, 0.14); }
+    #marquee-box {
+      position: absolute; pointer-events: none; z-index: 25;
+      border: 1px dashed #38bdf8;
+      background: rgba(56, 189, 248, 0.14);
+      border-radius: 3px;
+    }
+    #marquee-box.hidden { display: none !important; }
+    #marquee-box.sec {
+      border-color: #e879f9;
+      background: rgba(232, 121, 249, 0.14);
+    }
+    #lasso-svg {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 25;
+    }
+    #lasso-svg.hidden { display: none !important; }
+    #lasso-poly {
+      fill: rgba(251, 191, 36, 0.14);
+      stroke: #fbbf24;
+      stroke-width: 1.5;
+      stroke-dasharray: 4 3;
+    }
+    #lasso-poly.sec {
+      fill: rgba(232, 121, 249, 0.14);
+      stroke: #e879f9;
+    }
+    #radial-menu {
+      position: fixed; inset: 0; z-index: 75;
+      pointer-events: none; user-select: none;
+    }
+    #radial-menu.hidden { display: none !important; }
+    #radial-svg {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      overflow: visible;
+    }
+    #radial-center {
+      position: absolute; transform: translate(-50%, -50%);
+      width: 56px; height: 56px; border-radius: 9999px;
+      background: rgba(11, 15, 24, 0.94);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+      display: flex; align-items: center; justify-content: center;
+      text-align: center; padding: 4px;
+      font: 700 9px/1.15 'JetBrains Mono', monospace;
+      color: #94a3b8;
+    }
+    #radial-center.has-active {
+      border-color: #38bdf8;
+      color: #e0f2fe;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.4);
+    }
+    .ms-radial-item {
+      position: absolute; transform: translate(-50%, -50%);
+      padding: 5px 10px; border-radius: 9999px; white-space: nowrap;
+      background: rgba(15, 21, 34, 0.94);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      font: 600 11px/1 'Inter', system-ui, sans-serif;
+      color: #cbd5e1;
+      transition: transform 0.08s ease, background 0.08s ease, border-color 0.08s ease;
+    }
+    .ms-radial-item.active {
+      transform: translate(-50%, -50%) scale(1.12);
+      background: rgba(14, 165, 233, 0.32);
+      border-color: #38bdf8;
+      color: #ffffff;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+    }
+    .ms-radial-item.accent-b.active {
+      background: rgba(192, 38, 211, 0.35);
+      border-color: #e879f9;
+      box-shadow: 0 0 18px rgba(232, 121, 249, 0.45);
+    }
+    .ms-radial-item.accent-danger.active {
+      background: rgba(225, 29, 72, 0.35);
+      border-color: #fb7185;
+      box-shadow: 0 0 18px rgba(251, 113, 133, 0.45);
+    }
   </style>
 </head>
 <body>
@@ -158,9 +236,12 @@
 
         <!-- Selection -->
         <div class="ms-card">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-1">
             <span class="ms-label">3. Selection</span>
-            <span id="sel-badge" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">0 nodes</span>
+            <div class="flex items-center gap-1">
+              <span id="sel-badge" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">A: 0</span>
+              <span id="sel-b-badge" class="mono text-[10px] px-1.5 py-0.5 rounded-full bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30">B: 0</span>
+            </div>
           </div>
           <div id="sel-summary" class="mono text-[10px] text-slate-400 leading-relaxed">
             Click any node sphere or polygon surface to add/remove nodes.
@@ -171,7 +252,14 @@
             <button id="btn-sel-all" class="ms-btn">Select All</button>
             <button id="btn-sel-invert" class="ms-btn">Invert</button>
           </div>
-          <button id="btn-sel-clear" class="ms-btn text-rose-300">Clear Selection (Esc)</button>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-sel-clear" class="ms-btn text-rose-300" title="Clear Primary Selection A (Esc)">Clear A (Esc)</button>
+            <button id="btn-sel-clear-b" class="ms-btn text-fuchsia-300" title="Clear Secondary Selection B (Alt+Esc)">Clear B (Alt+Esc)</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-sel-swap" class="ms-btn text-fuchsia-300" title="Swap Primary (A) and Secondary (B) selections (Alt+Space)">⇄ Swap A↔B</button>
+            <button id="btn-mirror-b" class="ms-btn text-fuchsia-300" title="Mirror Selection A across Selection B's coplanar plane" disabled>🪞 Mirror→B</button>
+          </div>
         </div>
 
         <!-- NamedSets -->
@@ -211,6 +299,10 @@
             <button id="btn-sculpt-out" class="ms-btn text-emerald-300">↑ Pull Out</button>
           </div>
           <button id="btn-sculpt-smooth" class="ms-btn" title="Laplacian smooth selected vertices toward neighbors">Smooth Selected</button>
+          <div class="flex gap-1.5 pt-1 border-t border-slate-800/80">
+            <input id="scale-factor" class="ms-input w-20 text-center" type="number" step="0.05" value="1.10" title="Scale factor around barycenter" />
+            <button id="btn-scale-nodes" class="ms-btn text-amber-300 flex-1" title="Scale selected nodes around their barycenter">⤢ ScaleNodes</button>
+          </div>
         </div>
 
         <!-- Axis & Transform View -->
@@ -260,7 +352,23 @@
             <button id="btn-split-facet-tris" class="ms-btn text-violet-300" title="Split selected polygonal facet(s) into triangles using only existing vertices" disabled>△ SplitFacet</button>
             <button id="btn-delete-nodes" class="ms-btn text-rose-300" title="Delete selected nodes and cap each hole with the fewest possible polygons">✕ DeleteNodes</button>
           </div>
-          <button id="btn-add-barycenter" class="ms-btn text-emerald-300" title="Add a detached vertex at the barycenter of 3+ selected coplanar nodes" disabled>+ AddBaricenterVertex()</button>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-add-barycenter" class="ms-btn text-emerald-300" title="Add a detached node at the barycenter of 3+ selected coplanar nodes" disabled>+ AddBaricenter</button>
+            <button id="btn-add-line" class="ms-btn text-sky-300" title="Add a standalone link between any 2 selected nodes" disabled>╱ AddLine</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-coplanarize" class="ms-btn text-sky-300" title="Project 3+ selected nodes onto their closest best-fit plane" disabled>▭ Coplanarize</button>
+            <button id="btn-extrude-tri" class="ms-btn text-violet-300" title="Extrude coplanar selection with triangulated twisted segments" disabled>⬡ ExtrudeTri…</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-skin-sel" class="ms-btn text-emerald-300 px-1" title="Skin open triangle/quad link cycles in the current selection into faces" disabled>✨ Skin</button>
+            <button id="btn-redraw-skin" class="ms-btn text-sky-300 px-1" title="Clean duplicate/degenerate faces and redraw translucent skin">↻ Redraw</button>
+            <button id="btn-delete-skin" class="ms-btn text-rose-300 px-1" title="Remove selected face(s) while keeping their nodes" disabled>🗑 Del Skin</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-weld-dups" class="ms-btn text-amber-300" title="Merge near-duplicate nodes and remove collapsed slivers">⊕ Weld Dups</button>
+            <button id="btn-fix-winding" class="ms-btn text-emerald-300" title="Orient all faces consistently outward">⇄ Fix Winding</button>
+          </div>
           <button id="btn-coplanar-check" class="ms-btn text-amber-300" title="Select all vertices that should have a coplanar link between them">CoPlanarityCheck()</button>
           <div class="grid grid-cols-2 gap-1.5">
             <button id="btn-coplanar-add" class="ms-btn text-emerald-300" title="Add coplanar link(s) between selected vertices">+ AddCoPlanarLink</button>
@@ -272,15 +380,24 @@
           <div><span class="kbd">Click Node</span> Toggle vertex</div>
           <div><span class="kbd">Click Link</span> Invert both nodes</div>
           <div><span class="kbd">Click Poly</span> Add/remove face vertices</div>
-          <div><span class="kbd">Drag</span> Orbit · <span class="kbd">Wheel</span> Zoom</div>
+          <div><span class="kbd">Drag</span> Orbit · <span class="kbd">Shift+Drag</span> Box · <span class="kbd">Ctrl+Drag</span> Lasso</div>
+          <div><span class="kbd">Alt</span> Select B · <span class="kbd">Alt+Space</span> Swap · <span class="kbd">Alt+Esc</span> Clear B</div>
+          <div><span class="kbd">RMB Hold</span> Radial Valid Ops</div>
         </div>
       </aside>
 
       <!-- 3D Viewport -->
       <main id="studio-viewport">
         <div id="canvas-container"></div>
+        <div id="marquee-box" class="hidden"></div>
+        <svg id="lasso-svg" class="hidden"><polygon id="lasso-poly" points=""></polygon></svg>
         <div id="hover-readout" class="hidden fixed bottom-4 left-[296px] z-20 pointer-events-none hud-panel rounded-lg px-2.5 py-1 text-[11px] mono text-sky-300"></div>
         <div id="toast" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 transition-opacity duration-200 hud-panel rounded-lg px-3.5 py-2 text-xs text-slate-200"></div>
+        <div id="radial-menu" class="hidden">
+          <svg id="radial-svg"></svg>
+          <div id="radial-center">Cancel</div>
+          <div id="radial-items"></div>
+        </div>
       </main>
     </div>
   </div>
@@ -334,6 +451,7 @@
           <option value="dodec_12">Dodecahedron (12 pent · 20 nodes)</option>
           <option value="cube_54">Square Cube 3x3 (54 quad · 56 nodes)</option>
           <option value="geo_80">Geodesic Sphere (80 tri · 42 nodes)</option>
+          <option value="disdyakis_120">Disdyakis Triacontahedron (120 tri · 62 nodes)</option>
           <option value="geo_180">Geodesic Sphere (180 tri · 92 nodes)</option>
           <option value="bevel_56">Beveled Cube (56 faces · 56 nodes)</option>
         </select>
@@ -421,6 +539,35 @@
       <div class="flex justify-end gap-2 pt-1">
         <button class="ms-btn" data-close="modal-named-set-op">Cancel</button>
         <button id="btn-ns-op-confirm" class="ms-btn primary" disabled>Create NamedSet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Extrude Triangularized -->
+  <div id="modal-extrude-tri" class="ms-modal-bg hidden">
+    <div class="ms-modal">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-slate-100">Extrude Triangularized</strong>
+        <button class="ms-btn" data-close="modal-extrude-tri">✕</button>
+      </div>
+      <div id="ext-info" class="text-[11px] text-slate-400">Extrude coplanar selection into twisted triangulated segments.</div>
+      <div class="grid grid-cols-3 gap-2">
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>Segments</span>
+          <input id="ext-segments" class="ms-input" type="number" min="1" max="32" step="1" value="2" />
+        </label>
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>Twist (°)</span>
+          <input id="ext-twist" class="ms-input" type="number" step="5" value="60" />
+        </label>
+        <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+          <span>Distance</span>
+          <input id="ext-distance" class="ms-input" type="number" step="0.05" value="0.40" />
+        </label>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button class="ms-btn" data-close="modal-extrude-tri">Cancel</button>
+        <button id="btn-ext-confirm" class="ms-btn primary">Extrude</button>
       </div>
     </div>
   </div>

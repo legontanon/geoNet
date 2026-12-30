@@ -4,3 +4,5 @@ __pycache__/
 setup_geodesic_net.py
 geodesic_net.zip
 .net3_installed/
+net3_repo_bundle_*.md
+

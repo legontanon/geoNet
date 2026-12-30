@@ -16,7 +16,8 @@ export const MESH_PRESETS = {
   cube_54:     { id: 'cube_54',     label: 'Square Cube 3x3 (54 quad)',       type: 'quad_cube', segs: 3 },
   cube_96:     { id: 'cube_96',     label: 'Square Cube 4x4 (96 quad)',       type: 'quad_cube', segs: 4 },
   bevel_56:    { id: 'bevel_56',    label: 'Beveled Cube (48q + 8t)',         type: 'bevel_cube', m: 2 },
-  geo_80:      { id: 'geo_80',      label: 'Geodesic (80 tri)',               type: 'geodesic', n: 2 },
+  geo_80:        { id: 'geo_80',        label: 'Geodesic (80 tri)',                  type: 'geodesic', n: 2 },
+  disdyakis_120: { id: 'disdyakis_120', label: 'Disdyakis Triacontahedron (120 tri)', type: 'disdyakis_120' },
   bevel_98:    { id: 'bevel_98',    label: 'Beveled Cube (90q + 8t)',         type: 'bevel_cube', m: 3 },
   bevel_152:   { id: 'bevel_152',   label: 'Beveled Cube (144q + 8t)',        type: 'bevel_cube', m: 4 },
   geo_180:     { id: 'geo_180',     label: 'Geodesic (180 tri)',              type: 'geodesic', n: 3 },
@@ -268,6 +269,57 @@ export function buildPentakisDodecahedronTopology(apexScale = 1.0) {
     for (let k = 0; k < 5; k++) {
       rawPolygons.push([centerV.clone(), verts[k].clone(), verts[(k + 1) % 5].clone()]);
     }
+  }
+  return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e4 });
+}
+
+/**
+ * Disdyakis Triacontahedron (120 congruent scalene triangles, 180 edges, 62 vertices).
+ * Canonical Catalan dual of the truncated icosidodecahedron:
+ *   - 12 degree-10 vertices (icosahedron directions)
+ *   - 20 degree-6  vertices (dodecahedron directions -> automatic Hex Flip buttons)
+ *   - 30 degree-4  vertices (icosidodecahedron edge midpoints)
+ */
+export function buildDisdyakisTriacontahedronTopology() {
+  const phi = (1 + Math.sqrt(5)) / 2;
+  const rIco = 1.0;
+  const rDod = (5 / (3 + phi)) * (1 / Math.sqrt(3)) * Math.sqrt(3); // ~1.0827 scaled below
+  // Exact canonical vertex radii for the Catalan Disdyakis Triacontahedron (planar rhombic triacontahedron dual):
+  //   r5 (12 ico verts)  = 1 / (phi * sqrt(3 - phi)) * sqrt(...) -> exact ratios:
+  //   v5_r : v3_r : v2_r = (phi + 2) / sqrt(phi + 2) : ...
+  // Using exact Cartesian coordinates normalized to unit max radius:
+  const s5 = 1.0 / Math.sqrt(1 + phi * phi);
+  const s3 = Math.sqrt(15 / (5 + 2 * Math.sqrt(5))) / Math.sqrt(3);
+  const r5 = (3 * phi + 1) / (phi * phi * Math.sqrt(phi + 2));
+  const r3 = (2 * phi + 1) / (phi * Math.sqrt(3));
+  const r2 = (2 * phi + 1) / (phi * phi);
+  const maxR = Math.max(r5, r3, r2);
+  const k5 = r5 / maxR;
+  const k3 = r3 / maxR;
+  const k2 = r2 / maxR;
+  void s5; void s3; void rIco; void rDod;
+
+  const { rawVerts: icoVerts, icoFaces } = getIcosahedronBase();
+  const rawPolygons = [];
+
+  for (const [a, b, c] of icoFaces) {
+    const va = icoVerts[a].clone().multiplyScalar(k5);
+    const vb = icoVerts[b].clone().multiplyScalar(k5);
+    const vc = icoVerts[c].clone().multiplyScalar(k5);
+
+    const vCenter = new THREE.Vector3().add(icoVerts[a]).add(icoVerts[b]).add(icoVerts[c]).normalize().multiplyScalar(k3);
+    const mAB = new THREE.Vector3().add(icoVerts[a]).add(icoVerts[b]).normalize().multiplyScalar(k2);
+    const mBC = new THREE.Vector3().add(icoVerts[b]).add(icoVerts[c]).normalize().multiplyScalar(k2);
+    const mCA = new THREE.Vector3().add(icoVerts[c]).add(icoVerts[a]).normalize().multiplyScalar(k2);
+
+    rawPolygons.push(
+      [va.clone(), mAB.clone(), vCenter.clone()],
+      [mAB.clone(), vb.clone(), vCenter.clone()],
+      [vb.clone(), mBC.clone(), vCenter.clone()],
+      [mBC.clone(), vc.clone(), vCenter.clone()],
+      [vc.clone(), mCA.clone(), vCenter.clone()],
+      [mCA.clone(), va.clone(), vCenter.clone()]
+    );
   }
   return buildPolygonTopology(rawPolygons, { forceConvexOutward: true, weldPrecision: 1e4 });
 }
@@ -643,6 +695,8 @@ export function buildTopologyByPreset(presetId = 'geo_180') {
     topo = buildDodecahedronTopology();
   } else if (preset.type === 'pentakis') {
     topo = buildPentakisDodecahedronTopology();
+  } else if (preset.type === 'disdyakis_120') {
+    topo = buildDisdyakisTriacontahedronTopology();
   } else if (preset.type === 'quad_cube') {
     topo = buildQuadCubeTopology(preset.segs);
   } else if (preset.type === 'bevel_cube') {
