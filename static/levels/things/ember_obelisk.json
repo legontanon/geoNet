@@ -1,0 +1,19 @@
+{
+  "id": "ember_obelisk",
+  "kind": "thing",
+  "title": "Ember Obelisk (homonym spire)",
+  "meshId": "beacon_crystal",
+  "paletteId": "ember_forge_pal",
+  "assignments": {},
+  "placement": {
+    "offset": [
+      0,
+      0,
+      0.08
+    ],
+    "spinDeg": 30,
+    "scale": 1.15,
+    "fitFactor": 0.5,
+    "scaleMode": "tile"
+  }
+}

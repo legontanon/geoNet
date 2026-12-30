@@ -1,0 +1,10 @@
+{
+  "id": "ember_forge_pal",
+  "kind": "palette",
+  "title": "Ember Forge (homonym spire)",
+  "slots": {
+    "base": "dark_alloy",
+    "body": "copper_trim"
+  },
+  "default": "body"
+}

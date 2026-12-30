@@ -1,0 +1,23 @@
+{
+  "id": "palapahedro_imperial",
+  "kind": "thing",
+  "title": "Imperial Palapahedron",
+  "meshId": "palapahedron",
+  "paletteId": "imperial_marker",
+  "assignments": {
+    "roof": "dark_alloy",
+    "ceiling": "glow_green",
+    "walls": "copper_trim"
+  },
+  "placement": {
+    "offset": [
+      0,
+      0,
+      0.1
+    ],
+    "spinDeg": 0,
+    "scale": 1,
+    "fitFactor": 0.62,
+    "scaleMode": "tile"
+  }
+}

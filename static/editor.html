@@ -50,6 +50,7 @@
         <div class="flex flex-wrap gap-1">
           <button id="btn-ed-meshes-menu" class="btn-hud px-2 py-1 rounded-md text-[10px] text-sky-300" title="Browse &amp; manage meshes">Meshes</button>
           <a href="./mesh_editor.html" class="btn-hud px-2 py-1 rounded-md text-[10px] text-emerald-300" title="Open Detached Mesh Studio">Studio</a>
+          <a href="./thing_editor.html" class="btn-hud px-2 py-1 rounded-md text-[10px] text-fuchsia-300" title="Open Things Studio (mesh + palette + placement)">Things</a>
           <button id="btn-ed-theme" class="btn-hud px-2 py-1 rounded-md text-[10px] text-amber-300" title="Customize theme colors">Theme</button>
           <a href="./index.html" class="btn-hud px-2 py-1 rounded-md text-[10px] text-slate-200">Runtime</a>
         </div>
@@ -148,6 +149,13 @@
         <label class="flex flex-col gap-1">
           <span class="text-slate-400 text-[10px]">Marker Mesh ID</span>
           <select id="lf-sp-marker" class="btn-hud px-2 py-1.5 rounded-lg outline-none text-[11px]"></select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-400 text-[10px]">Thing (mesh + palette + placement)</span>
+          <div class="flex gap-1.5">
+            <select id="lf-sp-thing" class="btn-hud px-2 py-1.5 rounded-lg outline-none text-[11px] flex-1"></select>
+            <a href="./thing_editor.html" target="_blank" class="btn-hud px-2 py-1.5 rounded-lg text-[10px] text-fuchsia-300" title="Open Things Studio">✦</a>
+          </div>
         </label>
 
         <div class="grid grid-cols-2 gap-1.5">

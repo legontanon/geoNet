@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Net3 — Things Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+          onerror="var s=document.createElement('script');s.src='https://unpkg.com/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    :root {
+      --bg:#0a0d13; --bg2:#0e1420; --panel:rgba(15,21,34,.94); --card:rgba(19,27,43,.82);
+      --line:#22304a; --line2:#2e405f; --ink:#e8eef7; --mut:#8fa3bf; --dim:#5b6c86;
+      --cyan:#38bdf8; --blue:#3b82f6; --volt:#a3e635; --amber:#fbbf24; --mag:#e879f9; --red:#fb7185; --copper:#c47a3d;
+    }
+    * { box-sizing:border-box; }
+    html,body { height:100%; margin:0; background:var(--bg); color:var(--ink); font-family:'Inter',system-ui,sans-serif; overflow:hidden; }
+    .mono { font-family:'JetBrains Mono',monospace; }
+    ::-webkit-scrollbar { width:10px; height:10px; }
+    ::-webkit-scrollbar-track { background:#0b101b; border-radius:8px; }
+    ::-webkit-scrollbar-thumb { background:linear-gradient(180deg,#1f4b6e,#3b2f63); border-radius:8px; border:2px solid #0b101b; }
+    ::-webkit-scrollbar-thumb:hover { background:linear-gradient(180deg,var(--cyan),var(--mag)); }
+    * { scrollbar-width:thin; scrollbar-color:#2c4a6b #0b101b; }
+
+    #grain { position:fixed; inset:0; z-index:70; pointer-events:none; opacity:.05; mix-blend-mode:overlay;
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E"); }
+    #app { display:grid; grid-template-rows:52px 1fr; height:100vh; }
+    header {
+      display:flex; align-items:center; gap:12px; padding:0 14px; position:relative; z-index:40;
+      background:linear-gradient(90deg,#0d1322 0%,#101a2e 55%,#151228 100%); border-bottom:1px solid var(--line);
+    }
+    header::after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:2px;
+      background:linear-gradient(90deg,var(--cyan),var(--mag) 45%,var(--amber) 80%,transparent); opacity:.8; }
+    .brand-dot { width:11px; height:11px; border-radius:9999px; background:radial-gradient(circle at 30% 30%,#bfe9ff,var(--cyan) 55%,#1d4ed8); box-shadow:0 0 14px var(--cyan); animation:pulse 3s ease-in-out infinite; }
+    @keyframes pulse { 50% { box-shadow:0 0 22px var(--mag); } }
+    .navlink { font-size:11px; padding:5px 10px; border-radius:8px; border:1px solid var(--line); color:var(--mut); background:rgba(20,28,45,.6); text-decoration:none; transition:.15s; white-space:nowrap; }
+    .navlink:hover { color:var(--ink); border-color:var(--cyan); box-shadow:0 0 10px rgba(56,189,248,.25); }
+    #doc-chip { font-size:11px; padding:4px 10px; border-radius:9999px; border:1px solid var(--line2); background:rgba(13,20,33,.8); color:var(--cyan); max-width:34vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #dirty-dot { display:inline-block; width:7px; height:7px; border-radius:9999px; background:var(--amber); box-shadow:0 0 8px var(--amber); margin-left:6px; vertical-align:middle; }
+    #dirty-dot.hidden { display:none; }
+
+    #main { display:grid; grid-template-columns:302px 1fr 344px; grid-template-rows:1fr auto; min-height:0; }
+    aside { background:var(--panel); overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px; min-height:0; }
+    #panel-mesh { border-right:1px solid var(--line); grid-row:1; animation:slideL .5s cubic-bezier(.2,.8,.2,1) both; }
+    #panel-pal { border-left:1px solid var(--line); grid-row:1; animation:slideR .5s .08s cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes slideL { from { opacity:0; transform:translateX(-16px);} }
+    @keyframes slideR { from { opacity:0; transform:translateX(16px);} }
+    #viewport { position:relative; grid-row:1; min-width:0; min-height:0; background:radial-gradient(1200px 700px at 60% 20%,#101a2c 0%,var(--bg) 60%); animation:fadeUp .6s .12s both; }
+    @keyframes fadeUp { from { opacity:0; transform:translateY(10px);} }
+    #canvas-container { position:absolute; inset:0; }
+    #vp-vignette { position:absolute; inset:0; pointer-events:none;
+      background:radial-gradient(90% 70% at 50% 45%,transparent 55%,rgba(6,9,15,.55) 100%),
+                 radial-gradient(500px 260px at 12% 0%,rgba(56,189,248,.07),transparent 70%),
+                 radial-gradient(500px 260px at 95% 100%,rgba(232,121,249,.06),transparent 70%); }
+
+    .ts-card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 11px; display:flex; flex-direction:column; gap:8px; }
+    .ts-title { font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    .ts-title .accent { color:var(--cyan); }
+    .ts-in, select.ts-in { width:100%; background:#121a2b; color:var(--ink); border:1px solid var(--line2); border-radius:8px; padding:6px 8px; font-size:11px; outline:none; font-family:'JetBrains Mono',monospace; }
+    .ts-in:focus { border-color:var(--cyan); box-shadow:0 0 0 2px rgba(56,189,248,.18); }
+    select.ts-in { font-family:'Inter',sans-serif; }
+    .ts-btn { background:#1a2438; border:1px solid var(--line2); color:#cfe0f4; border-radius:8px; padding:6px 9px; font-size:11px; font-weight:600; cursor:pointer; transition:.13s; white-space:nowrap; }
+    .ts-btn:hover:not(:disabled) { border-color:var(--cyan); color:#fff; box-shadow:0 0 10px rgba(56,189,248,.22); transform:translateY(-1px); }
+    .ts-btn:disabled { opacity:.35; cursor:not-allowed; }
+    .ts-btn.primary { background:linear-gradient(135deg,#0ea5e9,#2563eb); border-color:#38bdf8; color:#04121f; font-weight:800; }
+    .ts-btn.save { background:linear-gradient(135deg,#84cc16,#22c55e); border-color:#a3e635; color:#0c1a04; font-weight:800; }
+    .ts-btn.danger { color:var(--red); border-color:rgba(251,113,133,.4); }
+    .ts-btn.danger.armed { background:rgba(225,29,72,.4); color:#fff; border-color:var(--red); }
+    .ts-btn.mag { color:var(--mag); border-color:rgba(232,121,249,.4); }
+    .row { display:flex; gap:6px; align-items:center; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+    .lbl { font-size:10px; color:var(--mut); }
+    .badge { font-family:'JetBrains Mono',monospace; font-size:9px; font-weight:600; padding:2px 7px; border-radius:9999px; border:1px solid; white-space:nowrap; }
+    .b-ok { color:var(--volt); border-color:rgba(163,230,53,.4); background:rgba(163,230,53,.1); }
+    .b-warn { color:var(--amber); border-color:rgba(251,191,36,.4); background:rgba(251,191,36,.1); }
+    .b-exp { color:var(--cyan); border-color:rgba(56,189,248,.45); background:rgba(56,189,248,.1); }
+    .b-pal { color:#93c5fd; border-color:rgba(59,130,246,.45); background:rgba(59,130,246,.1); }
+    .b-hom { color:var(--mag); border-color:rgba(232,121,249,.45); background:rgba(232,121,249,.1); }
+    .b-def { color:var(--mut); border-color:var(--line2); background:rgba(90,110,140,.12); }
+    .b-base { color:var(--amber); border-color:rgba(251,191,36,.5); background:rgba(251,191,36,.12); }
+    .swatch { width:14px; height:14px; border-radius:4px; border:1px solid rgba(255,255,255,.25); flex:none; box-shadow:0 0 6px rgba(0,0,0,.5); }
+    .ns-row, .slot-row, .as-row { display:flex; align-items:center; gap:7px; padding:6px 7px; border-radius:8px; border:1px solid transparent; background:rgba(13,19,31,.6); }
+    .ns-row:hover, .as-row:hover { border-color:var(--line2); background:rgba(24,34,54,.8); }
+    .ns-row .nm, .as-row .nm { font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--ink); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+    .cnt { font-family:'JetBrains Mono',monospace; font-size:9px; color:var(--dim); white-space:nowrap; }
+    .icon-btn { background:none; border:none; color:var(--dim); cursor:pointer; font-size:12px; padding:2px 5px; border-radius:6px; }
+    .icon-btn:hover { color:var(--cyan); background:rgba(56,189,248,.12); }
+    .icon-btn.del:hover { color:var(--red); background:rgba(251,113,133,.12); }
+    .hint { font-size:10px; color:var(--dim); line-height:1.5; }
+    .warn-box { font-size:10px; color:var(--amber); background:rgba(251,191,36,.08); border:1px solid rgba(251,191,36,.3); border-radius:8px; padding:7px 9px; line-height:1.5; }
+
+    /* control strip */
+    #controls { grid-column:1 / -1; grid-row:2; display:flex; gap:14px; align-items:stretch; padding:10px 14px; overflow-x:auto;
+      background:linear-gradient(180deg,#0d1322,#0b101b); border-top:1px solid var(--line); animation:fadeUp .5s .2s both; }
+    .cg { display:flex; flex-direction:column; gap:5px; padding:7px 11px; border:1px solid var(--line); border-radius:11px; background:rgba(17,24,39,.75); flex:none; }
+    .cg-t { font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); }
+    .cg-r { display:flex; gap:9px; align-items:center; }
+    .ctl { display:flex; flex-direction:column; gap:2px; align-items:flex-start; }
+    .ctl label { font-size:9px; color:var(--mut); white-space:nowrap; }
+    .ctl .val { font-family:'JetBrains Mono',monospace; font-size:9px; color:var(--cyan); }
+    input[type=range] { -webkit-appearance:none; appearance:none; width:92px; height:4px; border-radius:4px; background:linear-gradient(90deg,#173250,#2a2350); outline:none; cursor:pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:13px; height:13px; border-radius:9999px; background:radial-gradient(circle at 35% 35%,#dff4ff,var(--cyan) 60%,#1d4ed8); border:1px solid #7dd3fc; box-shadow:0 0 8px rgba(56,189,248,.6); }
+    input[type=range]::-moz-range-thumb { width:13px; height:13px; border-radius:9999px; background:var(--cyan); border:1px solid #7dd3fc; }
+    input[type=number].step { width:62px; background:#121a2b; border:1px solid var(--line2); color:var(--ink); border-radius:7px; padding:4px 6px; font-size:11px; font-family:'JetBrains Mono',monospace; outline:none; }
+    input[type=number].step:focus { border-color:var(--cyan); }
+    .tog { display:flex; align-items:center; gap:5px; cursor:pointer; font-size:10px; color:var(--mut); white-space:nowrap; user-select:none; }
+    .tog input { display:none; }
+    .tog .pill { width:26px; height:14px; border-radius:9999px; background:#1a2438; border:1px solid var(--line2); position:relative; transition:.15s; flex:none; }
+    .tog .pill::after { content:''; position:absolute; top:1px; left:1px; width:10px; height:10px; border-radius:9999px; background:var(--dim); transition:.15s; }
+    .tog input:checked + .pill { background:rgba(56,189,248,.25); border-color:var(--cyan); }
+    .tog input:checked + .pill::after { left:13px; background:var(--cyan); box-shadow:0 0 6px var(--cyan); }
+    .tog input:checked ~ span { color:var(--ink); }
+
+    /* HUD */
+    .hud { position:absolute; z-index:10; pointer-events:none; }
+    #hover-readout { top:12px; left:14px; font-family:'JetBrains Mono',monospace; font-size:11px; color:#bfe9ff; text-shadow:0 1px 4px #000; }
+    #warn-banner { top:12px; right:14px; max-width:340px; font-size:10px; color:var(--amber); background:rgba(20,16,6,.85); border:1px solid rgba(251,191,36,.4); border-radius:10px; padding:7px 10px; line-height:1.5; backdrop-filter:blur(6px); }
+    #warn-banner.hidden { display:none; }
+    #vp-actions { position:absolute; bottom:12px; right:14px; z-index:11; display:flex; gap:6px; }
+    #legend { position:absolute; bottom:12px; left:14px; z-index:10; font-size:9px; color:var(--dim); font-family:'JetBrains Mono',monospace; pointer-events:none; }
+    #toast { position:fixed; bottom:76px; right:18px; z-index:80; background:rgba(13,20,33,.95); border:1px solid var(--cyan); color:var(--ink); border-radius:10px; padding:9px 14px; font-size:12px; opacity:0; transition:.2s; pointer-events:none; box-shadow:0 8px 30px rgba(0,0,0,.6),0 0 14px rgba(56,189,248,.25); max-width:70vw; }
+    #toast.show { opacity:1; }
+    .tab-btn { display:none; }
+    #backdrop { display:none; }
+
+    @media (max-width:1240px) { #main { grid-template-columns:276px 1fr 312px; } }
+    @media (max-width:980px) {
+      #main { grid-template-columns:1fr; }
+      aside { position:fixed; top:52px; bottom:0; width:min(340px,88vw); z-index:50; transition:transform .25s cubic-bezier(.2,.8,.2,1); box-shadow:0 0 40px rgba(0,0,0,.7); }
+      #panel-mesh { left:0; transform:translateX(-105%); }
+      #panel-pal { right:0; transform:translateX(105%); }
+      aside.open { transform:translateX(0); }
+      .tab-btn { display:inline-block; }
+      #backdrop { display:block; position:fixed; inset:52px 0 0 0; z-index:45; background:rgba(5,8,13,.6); backdrop-filter:blur(2px); opacity:0; pointer-events:none; transition:.2s; }
+      #backdrop.show { opacity:1; pointer-events:auto; }
+      #doc-chip { max-width:26vw; }
+      .hide-sm { display:none; }
+    }
+  </style>
+</head>
+<body>
+<div id="grain"></div>
+<div id="app">
+  <header>
+    <span class="brand-dot"></span>
+    <h1 class="text-[13px] font-extrabold tracking-[.14em] uppercase">Things <span style="color:var(--cyan)">Studio</span></h1>
+    <span id="doc-chip" class="mono">untitled<span id="dirty-dot" class="hidden"></span></span>
+    <div class="flex-1"></div>
+    <button id="tab-mesh" class="ts-btn tab-btn">◧ Mesh</button>
+    <button id="tab-pal" class="ts-btn tab-btn mag">Palette ◨</button>
+    <a class="navlink hide-sm" href="./editor.html">LevelFactory</a>
+    <a class="navlink hide-sm" href="./mesh_editor.html">Mesh Studio</a>
+    <a class="navlink" href="./index.html">Runtime</a>
+  </header>
+
+  <div id="main">
+    <!-- LEFT · MESH -->
+    <aside id="panel-mesh">
+      <section class="ts-card">
+        <div class="ts-title"><span>0 · Thing Document</span><span class="accent mono" id="thing-meta">—</span></div>
+        <div class="grid2">
+          <input id="doc-id" class="ts-in" placeholder="thing_id" />
+          <input id="doc-title" class="ts-in" style="font-family:Inter" placeholder="Thing Title" />
+        </div>
+        <select id="thing-select" class="ts-in"></select>
+        <div class="row" style="flex-wrap:wrap">
+          <button id="btn-new" class="ts-btn">New</button>
+          <button id="btn-save" class="ts-btn save">Save</button>
+          <button id="btn-dup" class="ts-btn">Duplicate</button>
+          <button id="btn-undo" class="ts-btn" disabled>↶</button>
+          <button id="btn-del" class="ts-btn danger" style="margin-left:auto">Delete</button>
+        </div>
+      </section>
+
+      <section class="ts-card">
+        <div class="ts-title"><span>1 · Mesh</span><a id="mesh-studio-link" class="accent" style="font-size:10px;text-decoration:none" href="./mesh_editor.html" target="_blank">edit ↗</a></div>
+        <select id="mesh-select" class="ts-in"></select>
+        <div id="mesh-stats" class="grid2 mono" style="font-size:10px;color:var(--mut)"></div>
+      </section>
+
+      <section class="ts-card">
+        <div class="ts-title"><span>2 · NamedSets</span><span class="cnt">hover = highlight</span></div>
+        <div id="ns-list" style="display:flex;flex-direction:column;gap:5px"></div>
+        <div class="hint">NamedSets are general-purpose (game fields, puzzle links…). Only <span class="mono" style="color:var(--amber)">base</span> must be coplanar.</div>
+      </section>
+
+      <section class="ts-card" style="border-color:rgba(251,191,36,.35)">
+        <div class="ts-title"><span style="color:var(--amber)">3 · Base Frame</span></div>
+        <div id="base-status" class="hint"></div>
+        <div class="row">
+          <select id="base-write-select" class="ts-in" style="flex:1"></select>
+          <button id="btn-write-base" class="ts-btn" style="color:var(--amber);border-color:rgba(251,191,36,.45)">Write ⤴</button>
+        </div>
+        <div id="base-note" class="hint">Explicit write-back: copies the chosen coplanar set into the mesh's <span class="mono">base</span> NamedSet.</div>
+      </section>
+    </aside>
+
+    <!-- CENTER · VIEWPORT -->
+    <section id="viewport">
+      <div id="canvas-container"></div>
+      <div id="vp-vignette"></div>
+      <div id="hover-readout" class="hud"></div>
+      <div id="warn-banner" class="hud hidden"></div>
+      <div id="legend">drag orbit · wheel zoom · double-click reset cam</div>
+      <div id="vp-actions">
+        <button id="btn-cam" class="ts-btn" title="Reset camera">⌂ Cam</button>
+      </div>
+    </section>
+
+    <!-- RIGHT · PALETTE & MATERIALS -->
+    <aside id="panel-pal">
+      <section class="ts-card">
+        <div class="ts-title"><span>4 · Palette</span><span id="pal-dirty" class="badge b-warn" style="display:none">unsaved</span></div>
+        <div class="row">
+          <select id="pal-select" class="ts-in" style="flex:1"></select>
+          <button id="btn-pal-new" class="ts-btn">+</button>
+          <button id="btn-pal-save" class="ts-btn save">Save</button>
+          <button id="btn-pal-del" class="ts-btn danger">✕</button>
+        </div>
+        <input id="pal-title" class="ts-in" style="font-family:Inter" placeholder="Palette title" />
+        <div id="slots-body" style="display:flex;flex-direction:column;gap:5px"></div>
+        <div class="row">
+          <input id="slot-name-in" class="ts-in" placeholder="slot name" style="flex:1" />
+          <select id="slot-mat-in" class="ts-in" style="flex:1"></select>
+          <button id="btn-slot-add" class="ts-btn">Add</button>
+        </div>
+        <div class="row"><span class="lbl" style="flex:none">Default slot</span><select id="pal-default" class="ts-in" style="flex:1"></select></div>
+      </section>
+
+      <section class="ts-card">
+        <div class="ts-title"><span>5 · Assignments</span><span class="cnt">namedSet → material</span></div>
+        <div id="assign-body" style="display:flex;flex-direction:column;gap:5px"></div>
+        <div class="hint">auto = palette slot → <span style="color:var(--mag)">homonym material</span> → palette default. Smallest containing set wins per face.</div>
+      </section>
+
+      <section class="ts-card">
+        <div class="ts-title"><span>6 · Material</span>
+          <span class="row"><button id="btn-mat-new" class="ts-btn" style="padding:3px 8px">+ New</button></span>
+        </div>
+        <select id="mat-select" class="ts-in"></select>
+        <div id="mat-editor" style="display:none;flex-direction:column;gap:7px">
+          <div class="grid2">
+            <input id="mat-id" class="ts-in" placeholder="material_id" />
+            <input id="mat-title" class="ts-in" style="font-family:Inter" placeholder="Title" />
+          </div>
+          <div class="grid2">
+            <label class="row lbl">Color <input id="mat-color" type="color" class="w-7 h-6 bg-transparent border-0 cursor-pointer" style="margin-left:auto" /></label>
+            <label class="row lbl">Emissive <input id="mat-emissive" type="color" class="w-7 h-6 bg-transparent border-0 cursor-pointer" style="margin-left:auto" /></label>
+          </div>
+          <div class="ctl"><label>Glow <span class="val" id="mat-ei-val"></span></label><input id="mat-ei" type="range" min="0" max="3" step="0.05" style="width:100%" /></div>
+          <div class="ctl"><label>Roughness <span class="val" id="mat-rough-val"></span></label><input id="mat-rough" type="range" min="0" max="1" step="0.02" style="width:100%" /></div>
+          <div class="ctl"><label>Metalness <span class="val" id="mat-metal-val"></span></label><input id="mat-metal" type="range" min="0" max="1" step="0.02" style="width:100%" /></div>
+          <div class="ctl"><label>Opacity <span class="val" id="mat-opacity-val"></span></label><input id="mat-opacity" type="range" min="0.1" max="1" step="0.02" style="width:100%" /></div>
+          <label class="tog"><input id="mat-double" type="checkbox" /><span class="pill"></span><span>Double-sided</span></label>
+          <div class="row">
+            <button id="btn-mat-save" class="ts-btn save" style="flex:1">Save Material</button>
+            <button id="btn-mat-dup" class="ts-btn">Dup</button>
+            <button id="btn-mat-del" class="ts-btn danger">✕</button>
+          </div>
+        </div>
+        <div class="hint">Edits preview live. Save persists to the general materials collection.</div>
+      </section>
+    </aside>
+
+    <!-- BOTTOM · LIVE CONTROLS -->
+    <div id="controls">
+      <div class="cg">
+        <span class="cg-t" style="color:var(--cyan)">Placement</span>
+        <div class="cg-r">
+          <div class="ctl"><label>Offset X</label><input id="off-x" class="step" type="number" step="0.02" value="0" /></div>
+          <div class="ctl"><label>Offset Y</label><input id="off-y" class="step" type="number" step="0.02" value="0" /></div>
+          <div class="ctl"><label>Lift Z</label><input id="off-z" class="step" type="number" step="0.02" value="0.1" /></div>
+          <div class="ctl"><label>Spin <span class="val" id="spin-val">0°</span></label><input id="spin" type="range" min="0" max="360" step="1" value="0" /></div>
+          <div class="ctl"><label>Scale <span class="val" id="scale-val">1.00×</span></label><input id="scale" type="range" min="0.2" max="3" step="0.02" value="1" /></div>
+          <div class="ctl"><label>Fit <span class="val" id="fit-val">0.62</span></label><input id="fit" type="range" min="0.15" max="1.4" step="0.01" value="0.62" /></div>
+          <div class="ctl"><label>Mode</label><select id="mode" class="ts-in" style="width:86px;padding:4px 6px"><option value="tile">tile-fit</option><option value="absolute">absolute</option></select></div>
+        </div>
+      </div>
+      <div class="cg">
+        <span class="cg-t" style="color:var(--mag)">Stage</span>
+        <div class="cg-r">
+          <div class="ctl"><label>Tile sides</label><select id="sides" class="ts-in" style="width:64px;padding:4px 6px"><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+          <div class="ctl"><label>Bend <span class="val" id="bend-val">18°</span></label><input id="bend" type="range" min="0" max="40" step="1" value="18" /></div>
+          <div class="ctl"><label>Key light <span class="val" id="key-val">1.0</span></label><input id="key" type="range" min="0" max="2.2" step="0.05" value="1" /></div>
+          <label class="tog"><input id="t-repeat" type="checkbox" /><span class="pill"></span><span>Repeat</span></label>
+          <label class="tog"><input id="t-ind" type="checkbox" checked /><span class="pill"></span><span>Indicator</span></label>
+          <label class="tog"><input id="t-gizmo" type="checkbox" checked /><span class="pill"></span><span>Base gizmo</span></label>
+        </div>
+      </div>
+      <div class="cg">
+        <span class="cg-t" style="color:var(--volt)">Display</span>
+        <div class="cg-r">
+          <label class="tog"><input id="t-grid" type="checkbox" checked /><span class="pill"></span><span>Grid</span></label>
+          <label class="tog"><input id="t-wire" type="checkbox" /><span class="pill"></span><span>Wire</span></label>
+          <label class="tog"><input id="t-fx" type="checkbox" checked /><span class="pill"></span><span>FX</span></label>
+          <label class="tog"><input id="t-orbit" type="checkbox" checked /><span class="pill"></span><span>Drift</span></label>
+        </div>
+      </div>
+      <div class="cg">
+        <span class="cg-t" style="color:var(--amber)">Actions</span>
+        <div class="cg-r">
+          <button id="btn-reset-place" class="ts-btn">Reset</button>
+          <button id="btn-random" class="ts-btn mag">🎲 Random</button>
+          <button id="btn-export" class="ts-btn primary">⬇ Export</button>
+          <button id="btn-copy" class="ts-btn">Copy JSON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="backdrop"></div>
+<div id="toast"></div>
+<script type="module" src="./js/thing_studio.js"></script>
+</body>
+</html>

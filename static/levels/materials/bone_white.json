@@ -1,0 +1,12 @@
+{
+  "id": "bone_white",
+  "kind": "material",
+  "title": "Bone White",
+  "color": "#e7e2d6",
+  "emissive": "#000000",
+  "emissiveIntensity": 0.0,
+  "roughness": 0.8,
+  "metalness": 0.0,
+  "opacity": 1.0,
+  "doubleSided": false
+}

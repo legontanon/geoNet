@@ -1,0 +1,12 @@
+{
+  "id": "copper_trim",
+  "kind": "material",
+  "title": "Copper Trim",
+  "color": "#c47a3d",
+  "emissive": "#000000",
+  "emissiveIntensity": 0.0,
+  "roughness": 0.3,
+  "metalness": 0.9,
+  "opacity": 1.0,
+  "doubleSided": false
+}

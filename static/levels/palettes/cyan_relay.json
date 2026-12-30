@@ -1,0 +1,11 @@
+{
+  "id": "cyan_relay",
+  "kind": "palette",
+  "title": "Cyan Relay",
+  "slots": {
+    "base": "dark_alloy",
+    "rim": "steel_brushed",
+    "cap": "glow_cyan"
+  },
+  "default": "rim"
+}

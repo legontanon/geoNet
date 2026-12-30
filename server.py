@@ -33,6 +33,9 @@ OBJECT_KINDS = {
     "loggers": "logger",
     "meshes": "mesh",
     "level_factories": "levelFactory",
+    "materials": "material",
+    "palettes": "palette",
+    "things": "thing",
 }
 
 LEVEL_SLOTS = {
@@ -128,7 +131,16 @@ def find_mesh_references(mesh_id: str) -> list[str]:
                     refs.append(f"meshes/{other_id}")
             except Exception:
                 pass
-
+    # 4. Things referencing meshId
+    things_dir = LEVELS_DIR / "things"
+    if things_dir.exists():
+        for f in sorted(things_dir.glob("*.json")):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                if data.get("meshId") == mesh_id:
+                    refs.append(f"things/{data.get('id', f.stem)}")
+            except Exception:
+                pass
     return refs
 
 
@@ -287,6 +299,21 @@ def build_ai_schema() -> dict:
             "logger": {
                 "profiles": ["full", "summary_only", "silent"],
                 "fields": ["enabled", "endpoint", "profile", "captureEvents", "tags"],
+            },
+            "material": {
+                "fields": ["title", "color", "emissive", "emissiveIntensity", "roughness", "metalness", "opacity", "doubleSided"],
+                "note": "General collection. Palettes and thing assignments point to material IDs.",
+            },
+            "palette": {
+                "fields": ["title", "slots", "default"],
+                "note": "slots maps slotName -> materialId. default is a slot name.",
+            },
+            "thing": {
+                "fields": ["title", "meshId", "paletteId", "assignments", "placement"],
+                "assignments": "namedSet -> materialId. Resolution: explicit -> palette slot (homonym) -> global homonym material -> palette default.",
+                "placement": {"offset": "[x,y,z] tile-relative", "spinDeg": "about base normal", "scale": "multiplier", "fitFactor": "base->tile auto-fit", "scaleMode": "tile|absolute"},
+                "base": "Mesh namedSet 'base' must be coplanar; it defines the tile-contact frame. Fallback: origin + warning. Only 'base' requires coplanarity.",
+                "note": "Reference via level.startPoint.thingId. Editor: /thing_editor.html",
             },
             "level": {
                 "slots": ["board", "shakeup", "theme", "diveAnim", "endAnim", "logger"],

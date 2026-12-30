@@ -1,0 +1,12 @@
+{
+  "id": "dark_alloy",
+  "kind": "material",
+  "title": "Dark Alloy",
+  "color": "#2b3442",
+  "emissive": "#000000",
+  "emissiveIntensity": 0.0,
+  "roughness": 0.55,
+  "metalness": 0.7,
+  "opacity": 1.0,
+  "doubleSided": false
+}

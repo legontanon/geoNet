@@ -26,6 +26,7 @@ export function createDefaultFactorySpec(overrides = {}) {
       strategy: 'tree_center',
       faceId: 0,
       markerMeshId: 'octahedron',
+      thingId: '',
       pathColor: '#38bdf8',
       tileIndicator: {
         enabled: true,
@@ -207,6 +208,7 @@ export async function buildLevelFromFactory(factorySpec, opts = {}) {
       strategy: sp.strategy || 'tree_center',
       faceId: rootFace,
       markerMeshId: sp.markerMeshId || 'octahedron',
+      thingId: sp.thingId || '',
       pathColor: sp.pathColor || '#38bdf8',
       tileIndicator: {
         enabled: sp.tileIndicator ? sp.tileIndicator.enabled !== false : true,

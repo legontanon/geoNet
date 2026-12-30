@@ -1,0 +1,12 @@
+{
+  "id": "glow_green",
+  "kind": "material",
+  "title": "Imperial Glow",
+  "color": "#22c55e",
+  "emissive": "#16a34a",
+  "emissiveIntensity": 1.6,
+  "roughness": 0.3,
+  "metalness": 0.1,
+  "opacity": 1.0,
+  "doubleSided": false
+}

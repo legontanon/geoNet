@@ -1,0 +1,12 @@
+{
+  "id": "steel_brushed",
+  "kind": "material",
+  "title": "Brushed Steel",
+  "color": "#8b98a8",
+  "emissive": "#000000",
+  "emissiveIntensity": 0.0,
+  "roughness": 0.38,
+  "metalness": 0.85,
+  "opacity": 1.0,
+  "doubleSided": false
+}

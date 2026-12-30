@@ -1,6 +1,7 @@
 // Reusable, DOM-free Net3 3D puzzle runtime used by both Game Runtime and Level Editor.
 import { GFX, createColorPalette } from './config.js';
 import { buildTopologyByPreset, MESH_PRESETS } from './topology.js';
+import { resolveThing, buildThingPrototype, computeThingPlacement, thingTileFromTileData } from './thing_runtime.js';
 import {
   generatePuzzleForTier, runSolver, scoreDifficulty, getRotationalMasks,
   mulberry32, parseSeed, rotateMaskCCW, rotateMaskCW, popcount, evaluateNetwork
@@ -45,6 +46,8 @@ export class Net3Engine {
     this.serverCrystalMesh = null;
     this.startIndicatorMesh = null;
     this.startPointConfig = null;
+    this._thingApplyToken = 0;
+    this._lastThingWarnId = null;
 
     this._dummyMat = new THREE.Matrix4();
     this._basisMat = new THREE.Matrix4();
@@ -122,6 +125,15 @@ export class Net3Engine {
     }, 1000);
 
     this._bindEvents();
+    const reapplyThing = () => {
+      const sp = this.startPointConfig;
+      if (sp && sp.thingId && this.topo && this.game && this.tileData[this.game.rootFace]) {
+        this._applyThingMarker(sp, this.tileData[this.game.rootFace]);
+      }
+    };
+    window.addEventListener('net3:thing-updated', reapplyThing);
+    window.addEventListener('net3:material-updated', reapplyThing);
+    window.addEventListener('net3:palette-updated', reapplyThing);
   }
 
   resize() {
@@ -163,6 +175,7 @@ export class Net3Engine {
     this.innerShellMesh = this.mergedTilesMesh = this.pipeInstMesh = this.elbowInstMesh = null;
     this.hubInstMesh = this.puckCollarInstMesh = this.puckCoreInstMesh = null;
     this.lockDotInstMesh = this.hexBtnInstMesh = this.serverCrystalMesh = this.startIndicatorMesh = null;
+    this._thingApplyToken++;
     this.tileData = [];
     this.triToFace = [];
     this.pipeToFace = [];
@@ -753,11 +766,23 @@ export class Net3Engine {
       this.colors.pipePowered.set(sp.pathColor);
     }
 
-    // 2. Marker mesh geometry
-    if (this.serverCrystalMesh) {
+    // 2. Marker: Thing (mesh + palette + placement) or legacy marker geometry
+    if (sp.thingId) {
+      this._applyThingMarker(sp, rootT);
+    } else if (this.serverCrystalMesh) {
       const { geo, scaleXY, scaleZ } = this._createMarkerGeometry(sp.markerMeshId);
       if (this.serverCrystalMesh.geometry) this.serverCrystalMesh.geometry.dispose();
       this.serverCrystalMesh.geometry = geo;
+      if (Array.isArray(this.serverCrystalMesh.material)) {
+        this.serverCrystalMesh.material.forEach(m => m.dispose());
+        this.serverCrystalMesh.material = new THREE.MeshStandardMaterial({
+          color: this.colors.serverCore,
+          emissive: this.colors.serverEmissive,
+          emissiveIntensity: GFX.materials.serverEmissiveIntensity,
+          roughness: GFX.materials.serverRoughness,
+          metalness: GFX.materials.serverMetalness
+        });
+      }
       this.serverCrystalMesh.scale.set(
         this.game.pipeRadius * scaleXY,
         this.game.pipeRadius * scaleXY,
@@ -815,6 +840,43 @@ export class Net3Engine {
     }
   }
 
+  async _applyThingMarker(sp, rootT) {
+    const token = ++this._thingApplyToken;
+    let resolved;
+    try {
+      resolved = await resolveThing(sp.thingId);
+    } catch (err) {
+      if (token === this._thingApplyToken) {
+        this.onToast(`Thing "${sp.thingId}" failed: ${err.message} — legacy marker`);
+        this.startPointConfig = { ...sp, thingId: '' };
+        this._applyStartPointVisuals();
+      }
+      return;
+    }
+    if (token !== this._thingApplyToken || !this.sphereGroup) return;
+    const proto = buildThingPrototype(resolved);
+    const tile = thingTileFromTileData(rootT);
+    const pl = computeThingPlacement(tile, resolved.thing.placement, resolved.baseFrame);
+    const mesh = new THREE.Mesh(proto.geometry, proto.materials);
+    mesh.position.copy(pl.position);
+    mesh.quaternion.copy(pl.quaternion);
+    mesh.scale.setScalar(pl.scale);
+    mesh.userData.thingId = resolved.thing.id;
+    const old = this.serverCrystalMesh;
+    this.serverCrystalMesh = mesh;
+    this.sphereGroup.add(mesh);
+    if (old) {
+      this.sphereGroup.remove(old);
+      if (old.geometry) old.geometry.dispose();
+      if (Array.isArray(old.material)) old.material.forEach(m => m.dispose());
+      else if (old.material) old.material.dispose();
+    }
+    if (resolved.warnings.length && this._lastThingWarnId !== resolved.thing.id) {
+      this._lastThingWarnId = resolved.thing.id;
+      this.onToast(`Thing "${resolved.thing.id}": ${resolved.warnings[0]}`);
+    }
+    this.requestRender();
+  }
   applyStartPoint(startPoint) {
     this.startPointConfig = startPoint || null;
     if (this.topo && this.game) {
@@ -873,9 +935,10 @@ export class Net3Engine {
     if (this.lockDotInstMesh) {
       this.lockDotInstMesh.material.color.setHex(this.colors.lockDot);
     }
-    if (this.serverCrystalMesh) {
-      this.serverCrystalMesh.material.color.setHex(this.colors.serverCore);
-      this.serverCrystalMesh.material.emissive.setHex(this.colors.serverEmissive);
+    const serverMat = this.serverCrystalMesh && this.serverCrystalMesh.material;
+    if (serverMat && !Array.isArray(serverMat)) {
+      serverMat.color.setHex(this.colors.serverCore);
+      serverMat.emissive.setHex(this.colors.serverEmissive);
     }
     const mats = this.themeOverrides && this.themeOverrides.materials;
     if (mats) {

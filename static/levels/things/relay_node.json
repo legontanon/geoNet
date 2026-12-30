@@ -1,0 +1,19 @@
+{
+  "id": "relay_node",
+  "kind": "thing",
+  "title": "Relay Node",
+  "meshId": "relay_puck",
+  "paletteId": "cyan_relay",
+  "assignments": {},
+  "placement": {
+    "offset": [
+      0,
+      0,
+      0.06
+    ],
+    "spinDeg": 0,
+    "scale": 0.85,
+    "fitFactor": 0.55,
+    "scaleMode": "tile"
+  }
+}

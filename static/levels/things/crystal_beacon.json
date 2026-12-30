@@ -1,0 +1,19 @@
+{
+  "id": "crystal_beacon",
+  "kind": "thing",
+  "title": "Crystal Beacon",
+  "meshId": "beacon_crystal",
+  "paletteId": "imperial_marker",
+  "assignments": {},
+  "placement": {
+    "offset": [
+      0,
+      0,
+      0.1
+    ],
+    "spinDeg": 0,
+    "scale": 1.0,
+    "fitFactor": 0.62,
+    "scaleMode": "tile"
+  }
+}

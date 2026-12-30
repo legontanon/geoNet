@@ -28,6 +28,7 @@ const elSpStrategy = document.getElementById('lf-sp-strategy');
 const elSpFace = document.getElementById('lf-sp-face');
 const elSpFaceReadout = document.getElementById('lf-sp-face-readout');
 const elSpMarker = document.getElementById('lf-sp-marker');
+const elSpThing = document.getElementById('lf-sp-thing');
 const elSpColor = document.getElementById('lf-sp-color');
 const elSpIndEn = document.getElementById('lf-sp-ind-en');
 const elSpIndRow = document.getElementById('lf-sp-ind-row');
@@ -301,6 +302,22 @@ function populateMarkerMeshSelect(selectedId) {
   elSpMarker.value = Array.from(elSpMarker.options).some(o => o.value === prev) ? prev : 'octahedron';
 }
 
+async function populateThingSelect(selectedId = '') {
+  let items = [];
+  try {
+    const r = await fetch('/api/objects/things');
+    if (r.ok) items = (await r.json()).items || [];
+  } catch (_) {}
+  elSpThing.innerHTML = '<option value="">(legacy marker mesh)</option>' +
+    items.map(it => `<option value="${it.id}">${it.title || it.id} (${it.id})</option>`).join('');
+  if (selectedId && !items.some(it => it.id === selectedId)) {
+    const opt = document.createElement('option');
+    opt.value = selectedId; opt.textContent = selectedId;
+    elSpThing.appendChild(opt);
+  }
+  elSpThing.value = selectedId || '';
+  elSpMarker.parentElement.classList.toggle('opacity-40', Boolean(selectedId));
+}
 async function refreshObjectRefCaches() {
   await Promise.all(Object.keys(objectRefCache).map(async (kind) => {
     try {
@@ -370,6 +387,7 @@ async function syncUIFromFactorySpec() {
   elSpFace.value = String(sp.faceId ?? 0);
   elSpFace.disabled = elSpStrategy.value !== 'fixed_face';
   populateMarkerMeshSelect(sp.markerMeshId || 'octahedron');
+  populateThingSelect(sp.thingId || '');
   elSpColor.value = sp.pathColor || '#38bdf8';
   const ind = sp.tileIndicator || { enabled: true, style: 'ring', color: '#fbbf24' };
   elSpIndEn.checked = ind.enabled !== false;
@@ -558,6 +576,13 @@ elSpMarker.addEventListener('change', async () => {
   refreshFactoryJson();
   if (lastBuilt) await runFactoryBuild();
 });
+elSpThing.addEventListener('change', () => {
+  factorySpec.startPoint.thingId = elSpThing.value;
+  elSpMarker.parentElement.classList.toggle('opacity-40', Boolean(elSpThing.value));
+  refreshFactoryJson();
+  engine.applyStartPoint(factorySpec.startPoint);
+});
+window.addEventListener('net3:thing-updated', () => populateThingSelect(factorySpec.startPoint?.thingId || ''));
 elSpColor.addEventListener('input', () => {
   factorySpec.startPoint.pathColor = elSpColor.value;
   engine.applyStartPoint(factorySpec.startPoint);

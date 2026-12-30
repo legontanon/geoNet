@@ -1,0 +1,12 @@
+{
+  "id": "crystal_violet",
+  "kind": "material",
+  "title": "Violet Crystal",
+  "color": "#a78bfa",
+  "emissive": "#6d28d9",
+  "emissiveIntensity": 0.9,
+  "roughness": 0.15,
+  "metalness": 0.05,
+  "opacity": 0.92,
+  "doubleSided": false
+}

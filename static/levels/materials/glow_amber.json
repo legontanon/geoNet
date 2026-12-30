@@ -1,0 +1,12 @@
+{
+  "id": "glow_amber",
+  "kind": "material",
+  "title": "Ember Glow",
+  "color": "#f59e0b",
+  "emissive": "#b45309",
+  "emissiveIntensity": 1.5,
+  "roughness": 0.3,
+  "metalness": 0.1,
+  "opacity": 1.0,
+  "doubleSided": false
+}

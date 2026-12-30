@@ -1,0 +1,12 @@
+{
+  "id": "glow_cyan",
+  "kind": "material",
+  "title": "Relay Cyan",
+  "color": "#22d3ee",
+  "emissive": "#0e7490",
+  "emissiveIntensity": 1.5,
+  "roughness": 0.3,
+  "metalness": 0.1,
+  "opacity": 1.0,
+  "doubleSided": false
+}

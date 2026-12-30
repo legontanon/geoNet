@@ -1,0 +1,12 @@
+{
+  "id": "spire",
+  "kind": "material",
+  "title": "Spire Beacon (homonym)",
+  "color": "#fbbf24",
+  "emissive": "#d97706",
+  "emissiveIntensity": 1.8,
+  "roughness": 0.25,
+  "metalness": 0.1,
+  "opacity": 1.0,
+  "doubleSided": false
+}

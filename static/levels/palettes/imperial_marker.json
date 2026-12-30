@@ -1,0 +1,12 @@
+{
+  "id": "imperial_marker",
+  "kind": "palette",
+  "title": "Imperial Marker",
+  "slots": {
+    "base": "dark_alloy",
+    "body": "steel_brushed",
+    "collar": "copper_trim",
+    "spire": "glow_green"
+  },
+  "default": "body"
+}
