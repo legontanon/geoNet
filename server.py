@@ -603,7 +603,22 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
                 if api_key:
                     headers["Authorization"] = f"Bearer {api_key}"
                 req = urllib.request.Request(target_url, data=payload_bytes, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=120) as resp:
+                # timeout = max silence between bytes, not total generation time
+                with urllib.request.urlopen(req, timeout=600) as resp:
+                    if payload_obj.get("stream"):
+                        print(f"[ai/proxy] <- HTTP {resp.status} streaming", flush=True)
+                        self.send_response(resp.status)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.close_connection = True
+                        try:
+                            while chunk := resp.read1(4096):
+                                self.wfile.write(chunk)
+                                self.wfile.flush()
+                        except OSError as exc:  # Stop pressed, or upstream stalled
+                            print(f"[ai/proxy] stream ended: {exc}", flush=True)
+                        return
                     resp_bytes = resp.read()
                     print(
                         f"[ai/proxy] <- HTTP {resp.status} bytes={len(resp_bytes)} "

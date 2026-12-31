@@ -515,6 +515,13 @@ export function mountAiChat(opts = {}) {
       <!-- Input Composer -->
       <div class="n3c-composer">
         <textarea id="n3c-input" placeholder="Ask AI to build or modify this level... (Enter to send)"></textarea>
+        <select id="n3c-think" title="Thinking level for this chat" style="background:#0f172a;color:#cbd5e1;border:1px solid #334155;border-radius:8px;font-size:11px;">
+          <option value="">think: default</option>
+          <option value="off">think: off</option>
+          <option value="low">think: low</option>
+          <option value="high">think: high</option>
+          <option value="xhigh">think: xhigh</option>
+        </select>
         <button class="n3c-send" id="n3c-send">Send</button>
       </div>
     </div>
@@ -537,6 +544,11 @@ export function mountAiChat(opts = {}) {
   const elMsgs = win.querySelector('#n3c-msgs');
   const elInput = win.querySelector('#n3c-input');
   const elSend = win.querySelector('#n3c-send');
+  const elThink = win.querySelector('#n3c-think');
+  elThink.addEventListener('change', () => {
+    getActiveChat().thinking = elThink.value;
+    saveJson(CHATS_KEY, chatsByLevel);
+  });
 
   const elSetUrl = win.querySelector('#n3c-set-url');
   const elSetModel = win.querySelector('#n3c-set-model');
@@ -549,6 +561,56 @@ export function mountAiChat(opts = {}) {
   const elSetLvlMem = win.querySelector('#n3c-set-lvl-mem');
   const elSetGlobMem = win.querySelector('#n3c-set-glob-mem');
   const elMemLvlLabel = win.querySelector('#n3c-mem-lvl-label');
+
+  // --- Resizable Window ---
+  win.style.boxSizing = 'border-box';
+  const SIZE_KEY = 'net3_ai_win_size';
+  try {
+    const s = JSON.parse(localStorage.getItem(SIZE_KEY));
+    if (s) { win.style.width = `${s.w}px`; win.style.height = `${s.h}px`; }
+  } catch (_) {}
+
+  for (const dir of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
+    const h = document.createElement('div');
+    const corner = dir.length === 2;
+    h.dataset.resize = dir;
+    h.style.cssText = `position:absolute;z-index:${corner ? 21 : 20};touch-action:none;cursor:${dir}-resize;`;
+    if (corner || dir === 'n' || dir === 's') h.style[dir[0] === 'n' ? 'top' : 'bottom'] = '0';
+    if (corner || dir === 'e' || dir === 'w') h.style[dir.endsWith('e') ? 'right' : 'left'] = '0';
+    if (corner) { h.style.width = h.style.height = '12px'; }
+    else if (dir === 'n' || dir === 's') { h.style.left = h.style.right = '0'; h.style.height = '5px'; }
+    else { h.style.top = h.style.bottom = '0'; h.style.width = '4px'; }
+
+    let start = null;
+    h.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const r = win.getBoundingClientRect();
+      start = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, r: r.right, b: r.bottom };
+      h.setPointerCapture(e.pointerId);
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      let { l, t, r, b } = start;
+      if (dir.includes('w')) l = clamp(l + dx, 8, r - 300);
+      if (dir.includes('e')) r = clamp(r + dx, l + 300, window.innerWidth - 8);
+      if (dir.includes('n')) t = clamp(t + dy, 8, b - 320);
+      if (dir.includes('s')) b = clamp(b + dy, t + 320, window.innerHeight - 8);
+      Object.assign(win.style, {
+        left: `${l}px`, top: `${t}px`, right: 'auto', bottom: 'auto',
+        width: `${r - l}px`, height: `${b - t}px`
+      });
+    });
+    const stop = () => {
+      if (!start) return;
+      start = null;
+      try { localStorage.setItem(SIZE_KEY, JSON.stringify({ w: win.offsetWidth, h: win.offsetHeight })); } catch (_) {}
+    };
+    h.addEventListener('pointerup', stop);
+    h.addEventListener('pointercancel', stop);
+    win.appendChild(h);
+  }
 
   // --- Draggable Floating Window ---
   let dragging = false;
@@ -725,6 +787,7 @@ export function mountAiChat(opts = {}) {
   function render() {
     const chat = getActiveChat();
     elChatTitle.textContent = chat.title;
+    elThink.value = chat.thinking || '';
     elLevelBadge.textContent = `level: ${activeLevelId}`;
     elPillLvl.textContent = activeLevelId;
 
@@ -751,10 +814,21 @@ export function mountAiChat(opts = {}) {
       return;
     }
 
-    for (const msg of chat.messages) {
+    for (const [mi, msg] of chat.messages.entries()) {
       const div = document.createElement('div');
       div.className = `n3c-msg ${msg.role}`;
       div.innerHTML = formatMessageHtml(msg.content);
+
+      let box = null;
+      if (msg.role === 'tool') {
+        const label = (/^\[([^\]]*)\]/.exec(msg.content) || [])[1] || 'result';
+        const mark = /"ok":\s*false/.test(msg.content) ? '✗' : '✓';
+        box = document.createElement('details');
+        box.open = Boolean(msg.open);
+        box.innerHTML = `<summary style="cursor:pointer;">${mark} ${escapeHtml(label)}</summary>${div.innerHTML}`;
+        box.addEventListener('toggle', () => { msg.open = box.open; });
+        div.replaceChildren(box);
+      }
 
       const bar = document.createElement('div');
       bar.className = 'n3c-action-bar';
@@ -765,14 +839,33 @@ export function mountAiChat(opts = {}) {
           const btn = document.createElement('button');
           btn.className = 'n3c-action-btn';
           btn.textContent = `▶ ${act.op}${act.id ? ` (${act.id})` : ''}`;
-          btn.addEventListener('click', async () => {
-            const customRes = executeCustomAction ? await executeCustomAction(act) : null;
-            const res = customRes !== null ? customRes : await executeNet3Action(act);
-            chat.messages.push({ role: 'tool', content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
+          const run = async () => {
+            try {
+              const customRes = executeCustomAction ? await executeCustomAction(act) : null;
+              const res = customRes !== null ? customRes : await executeNet3Action(act);
+              chat.messages.push({ role: 'tool', src: mi, act: idx, content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
+            } catch (e) {
+              chat.messages.push({ role: 'error', src: mi, act: idx, content: `Action ${act.op} failed: ${e.message}` });
+            }
             saveJson(CHATS_KEY, chatsByLevel);
             render();
-          });
-          bar.appendChild(btn);
+            reveal(mi, idx);
+          };
+          const reveal = (m, a) => {
+            const hit = [...elMsgs.querySelectorAll(`[data-res="${m}:${a}"]`)].pop(); // newest run
+            if (!hit) return false;
+            const d = hit.querySelector('details');
+            if (d) d.open = true;
+            hit.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            return true;
+          };
+          btn.addEventListener('click', () => { if (!reveal(mi, idx)) run(); });
+          const again = document.createElement('button');
+          again.className = 'n3c-action-btn';
+          again.textContent = '↻';
+          again.title = `Run ${act.op} again`;
+          again.addEventListener('click', run);
+          bar.append(btn, again);
         });
       }
 
@@ -796,8 +889,17 @@ export function mountAiChat(opts = {}) {
         setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
       });
       bar.appendChild(copyBtn);
-      div.appendChild(bar);
+      (box || div).appendChild(bar);
 
+      if (msg.role === 'tool' || msg.role === 'error') {
+        let src = msg.src, act = msg.act;
+        if (src === undefined) { // results saved before this patch: match by order
+          let j = mi - 1;
+          while (j >= 0 && ['tool', 'error'].includes(chat.messages[j].role)) j--;
+          src = j; act = mi - j - 1;
+        }
+        div.dataset.res = `${src}:${act}`;
+      }
       elMsgs.appendChild(div);
     }
     elMsgs.scrollTop = elMsgs.scrollHeight;
@@ -820,6 +922,8 @@ export function mountAiChat(opts = {}) {
       } catch (_) {}
     }
 
+    sysParts.push('To create a mesh from scratch, put_object kind "meshes" with data '
+      + '{"format":"polygons","title":"...","vertices":[[x,y,z],...],"faces":[[i,j,k],...]} (0-based indices).');
     const out = [{ role: 'system', content: sysParts.join('\n\n') }];
     const recent = chat.messages.slice(-settings.maxHistory);
     for (const m of recent) {
@@ -839,10 +943,47 @@ export function mountAiChat(opts = {}) {
     return out;
   }
 
+  async function readStream(resp, t0) {
+    const live = document.createElement('div');
+    live.className = 'n3c-msg assistant';
+    live.style.whiteSpace = 'pre-wrap';
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '', content = '', thinking = '', chunks = 0, finish = null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      buf += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const body = line.slice(5).trim();
+        if (body === '[DONE]') continue;
+        const ev = JSON.parse(body);
+        if (ev.error) throw new Error(ev.error.message || JSON.stringify(ev.error));
+        const choice = ev.choices && ev.choices[0];
+        if (!choice) continue;
+        const d = choice.delta || {};
+        if (d.reasoning_content) { thinking += d.reasoning_content; chunks++; }
+        if (d.content) { content += d.content; chunks++; }
+        finish = choice.finish_reason || finish;
+      }
+      const secs = Math.round((performance.now() - t0) / 1000);
+      live.textContent = `${content ? 'writing' : 'thinking'} · ${secs}s · ${chunks} chunks\n\n`
+        + (content || thinking).slice(-600);
+      if (!live.isConnected) elMsgs.appendChild(live);
+      elMsgs.scrollTop = elMsgs.scrollHeight;
+      if (done) break;
+    }
+    aiLog('readStream:done', { chunks, finish, thinkingChars: thinking.length, contentChars: content.length });
+    if (finish === 'length') content += '\n\n[Cut off: the model hit its context or output limit]';
+    return { choices: [{ message: { content, reasoning_content: thinking }, finish_reason: finish }] };
+  }
+
   async function callLocalModel(messages) {
     const payload = {
       messages,
-      stream: false
+      stream: true
     };
     const modelStr = String(settings.modelName ?? '').trim();
     if (modelStr !== '') {
@@ -853,6 +994,10 @@ export function mountAiChat(opts = {}) {
       const tVal = Number(rawTemp);
       if (Number.isFinite(tVal)) payload.temperature = tVal;
     }
+
+    const think = getActiveChat().thinking;
+    if (think === 'off') payload.chat_template_kwargs = { enable_thinking: false };
+    else if (think) payload.chat_template_kwargs = { reasoning_effort: think };
 
     const headers = { 'Content-Type': 'application/json' };
     if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey}`;
@@ -898,6 +1043,10 @@ export function mountAiChat(opts = {}) {
       contentType: resp.headers.get('content-type'),
       elapsedMs
     });
+
+    if (resp.ok && (resp.headers.get('content-type') || '').includes('text/event-stream')) {
+      return readStream(resp, t0);
+    }
 
     const rawText = await resp.text();
     aiLog('callLocalModel:raw_body', {
@@ -989,6 +1138,7 @@ ${JSON.stringify(data, null, 2).slice(0, 800)}
       chat.messages.push({ role: 'assistant', content: reply });
       chat.updatedAt = Date.now();
 
+      const src = chat.messages.length - 1;
       const actions = extractActions(reply);
       aiLog('sendMessage:step4_actions_extracted', { count: actions.length, autoRun: settings.autoRunActions, actions });
 
@@ -1000,10 +1150,10 @@ ${JSON.stringify(data, null, 2).slice(0, 800)}
           const customRes = executeCustomAction ? await executeCustomAction(act) : null;
           const res = customRes !== null ? customRes : await executeNet3Action(act);
             aiLog(`sendMessage:step5_action_result[${idx}]`, res);
-            chat.messages.push({ role: 'tool', content: `[${act.op}] ${JSON.stringify(res)}` });
+            chat.messages.push({ role: 'tool', src, act: idx, content: `[${act.op}] ${JSON.stringify(res)}` });
           } catch (actErr) {
             aiLog(`sendMessage:step5_action_error[${idx}]`, actErr);
-            chat.messages.push({ role: 'error', content: `Action ${act.op} failed: ${actErr.message}` });
+            chat.messages.push({ role: 'error', src, act: idx, content: `Action ${act.op} failed: ${actErr.message}` });
           }
         }
       }
