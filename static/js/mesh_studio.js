@@ -1,3 +1,4 @@
+import { mountGraftPanel } from './mesh_graft.js';
 // Net3 Detached Mesh Studio
 // Displays vertex Nodes (spheres), edge Links (pipes), and transparentish Polygons.
 // Supports node & surface selection, Open/New/New-from-Existing/Save/SaveAs, and
@@ -4555,3 +4556,23 @@ if (document.readyState !== 'loading') {
 } else {
   document.addEventListener('DOMContentLoaded', boot, { once: true });
 }
+
+// --- Graft panel bridge ---
+mountGraftPanel({
+  get: () => ({ vertices: doc.vertices.map(v => [v.x, v.y, v.z]), faces: doc.faces, ring: [...selectedNodes] }),
+  apply: ({ vertices, faces, remap }) => {
+    pushUndoSnapshot();
+    const move = list => list.filter(v => remap.has(v)).map(v => remap.get(v));
+    doc.freeLines = (doc.freeLines || []).filter(l => l.every(v => remap.has(v))).map(move);
+    doc.namedSets = Object.fromEntries(Object.entries(doc.namedSets).map(([k, a]) => [k, move(a)]));
+    doc.vertices = vertices.map(p => new THREE.Vector3(...p));
+    doc.faces = faces;
+    selectedNodes.clear();
+    selectedNodesB.clear();
+    doc.dirty = true;
+    syncAllNamedSet();
+    rebuildVisuals();
+    redrawSkin({ silent: true });
+    syncDocHeader();
+  }
+});

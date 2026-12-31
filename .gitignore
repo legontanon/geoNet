@@ -6,3 +6,5 @@ geodesic_net.zip
 .net3_installed/
 net3_repo_bundle_*.md
 ~*
+static/levels/levels/*_preview.json
+
