@@ -769,6 +769,24 @@ class GeodesicHandler(SimpleHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"ok": True, "deleted": f"{kind}/{obj_id}"})
 
 
+_write_object = write_object
+
+
+def write_object(kind, obj_id, body):
+    if kind == "meshes":
+        body = {k: v for k, v in body.items() if k != "check"}
+    saved = _write_object(kind, obj_id, body)
+    if kind == "meshes" and body.get("format") == "polygons":
+        try:
+            from mesh_check import check
+            report = check(body)
+            print(f"[mesh_check] {obj_id}: {report}", flush=True)
+            return {**saved, "check": report}
+        except Exception as exc:
+            print(f"[mesh_check] {obj_id} failed: {exc}", flush=True)
+    return saved
+
+
 def main():
     parser = argparse.ArgumentParser(description="Net3 server, telemetry collector, and AI level API")
     parser.add_argument("--host", default="127.0.0.1")
