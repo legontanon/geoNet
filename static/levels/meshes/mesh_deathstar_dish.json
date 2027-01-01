@@ -33,5 +33,6 @@
     }
   ],
   "id": "mesh_deathstar_dish",
-  "kind": "mesh"
+  "kind": "mesh",
+  "format": "mesh_edit"
 }
