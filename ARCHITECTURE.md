@@ -53,7 +53,7 @@ JS lives in [static/js/](static/js/). "Layer" is where the module belongs; "Coup
 | [telemetry.js](static/js/telemetry.js) | 293 | mixed | Attempt/event recording, offline queue, delivery | Event vocabulary is Net3 (`recordRotate`, `recordHexFlip`). |
 | [main.js](static/js/main.js) | 147 | game entry | Runtime page (`index.html`): URL params, HUD, level boot | — |
 | [editor.js](static/js/editor.js) | 759 | tool | LevelFactoryEditor page | — |
-| [mesh_studio.js](static/js/mesh_studio.js) | 4578 | tool | Mesh Studio page: A/B selection, ~25 geometry ops, snapshot undo, save/load, AI adapter | Geometry ops are generic but entangled with UI state; see §6.4. |
+| [mesh_studio.js](static/js/mesh_studio.js) | 4578 | tool | Mesh Studio page: A/B selection, ~25 geometry ops, snapshot undo/redo, save/load, AI adapter | Geometry ops are generic but entangled with UI state; see §6.4. |
 | [mesh_graft.js](static/js/mesh_graft.js) | 149 | tool | Graft algorithm + panel, used by Mesh Studio | — |
 | [meshes_menu.js](static/js/meshes_menu.js) | 474 | tool | Mesh browser inside the LevelFactoryEditor | — |
 | [thing_studio.js](static/js/thing_studio.js) | 1163 | tool | Things Studio page | Own Three.js viewport (duplicated). |
@@ -153,7 +153,7 @@ Done: `findHexFlipVertices(topo)` in `net3_hex.js` returns `{ vertices, faceButt
 `mesh_introspect.py` rebuilds 9 of the 25 presets in Python (geodesic, dodecahedron, pentakis, disdyakis, quad cube) and stored `polygons` meshes; bevel, torus and voxel presets 404 on `/api/ai/mesh/{id}`. Face order must match the JS builder exactly or AI face ids are wrong. Options: (a) parity tests, (b) have the browser post introspection, or (c) bake presets to JSON once. Validation is also duplicated (`mesh_check.py` vs `validateMeshTopology`).
 
 ### 6.4 Mesh Studio ops are not replayable
-Ops read selections from module state (vertex-index `Set`s A/B), mutate `doc` in place, and take full snapshots (`pushUndoSnapshot`, 40 deep). `addCoPlanarLink` and `redrawSkin` mutate without a snapshot. The procedural editor needs ops as pure `(mesh, selection, params) → mesh` functions plus selections that survive upstream edits (rules or stable names instead of raw indices).
+Ops read selections from module state (vertex-index `Set`s A/B), mutate `doc` in place, and take full snapshots (`pushUndoSnapshot`, 40 deep) with redo (`captureDocState`/`restoreDocState`). Every mutating op, including namedSet add/delete/combine and a manual Redraw Skin, records one undo step; the timed auto skin cleanup folds into the preceding step and is flushed before undo/redo. The procedural editor needs ops as pure `(mesh, selection, params) → mesh` functions plus selections that survive upstream edits (rules or stable names instead of raw indices).
 
 ### 6.5 Duplicated tool plumbing
 Mesh Studio and Things Studio each build their own viewport; mesh list/load/save is repeated in Mesh Studio, the graft panel and the meshes menu. Meshes are reachable at both `/api/meshes` (with usage info and delete protection) and `/api/objects/meshes` (plain store, no delete protection); both use `static/levels/meshes/`.

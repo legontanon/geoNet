@@ -56,6 +56,7 @@ const elSelSummary = document.getElementById('sel-summary');
 const elHoverReadout = document.getElementById('hover-readout');
 const elToast = document.getElementById('toast');
 const elBtnUndo = document.getElementById('btn-ms-undo');
+const elBtnRedo = document.getElementById('btn-ms-redo');
 const elBtnAlignXY = document.getElementById('btn-align-xy');
 const elBtnAlignXZ = document.getElementById('btn-align-xz');
 const elBtnAlignZY = document.getElementById('btn-align-zy');
@@ -130,6 +131,8 @@ const selectedNodes = new Set(); // Primary Selection (A)
 const selectedNodesB = new Set(); // Secondary Selection (B)
 let skinRedrawTimer = null;
 const undoStack = [];
+const redoStack = [];
+const UNDO_DEPTH = 40;
 let hoveredNode = -1;
 let hoveredLink = -1;
 let hoveredFace = -1;
@@ -574,6 +577,7 @@ function addNamedSet(name, nodes = selectedNodes) {
   const V = doc.vertices.length;
   const list = Array.from(new Set(Array.from(nodes).filter(i => Number.isInteger(i) && i >= 0 && i < V)))
     .sort((a, b) => a - b);
+  pushUndoSnapshot();
   doc.namedSets[cleanName] = list;
   renderNamedSetsUI(cleanName);
   markDirty();
@@ -590,6 +594,7 @@ function deleteNamedSet(name) {
   if (!cleanName || !Object.prototype.hasOwnProperty.call(doc.namedSets, cleanName)) {
     return false;
   }
+  pushUndoSnapshot();
   delete doc.namedSets[cleanName];
   renderNamedSetsUI();
   markDirty();
@@ -696,6 +701,7 @@ function combineNamedSets(name, operator, setNames, { selectResult = false } = {
     showToast(calc.error);
     return calc;
   }
+  pushUndoSnapshot();
   doc.namedSets[cleanName] = calc.nodes;
   renderNamedSetsUI(cleanName);
   markDirty();
@@ -715,6 +721,7 @@ function syncDocHeader() {
   if (elInpId.value !== doc.id) elInpId.value = doc.id;
   if (elInpTitle.value !== doc.title) elInpTitle.value = doc.title;
   if (elBtnUndo) elBtnUndo.disabled = undoStack.length === 0;
+  if (elBtnRedo) elBtnRedo.disabled = redoStack.length === 0;
 }
 
 function scheduleSkinRedraw(delayMs = 350) {
@@ -731,8 +738,8 @@ function markDirty(isDirty = true) {
   if (isDirty) scheduleSkinRedraw();
 }
 
-function pushUndoSnapshot() {
-  undoStack.push({
+function captureDocState() {
+  return {
     vertices: doc.vertices.map(v => v.clone()),
     faces: doc.faces.map(fv => fv.slice()),
     freeLines: (doc.freeLines || []).map(l => l.slice()),
@@ -740,19 +747,17 @@ function pushUndoSnapshot() {
       Object.entries(doc.namedSets).map(([k, arr]) => [k, arr.slice()])
     ),
     selection: Array.from(selectedNodes),
-    selectionB: Array.from(selectedNodesB)
-  });
-  if (undoStack.length > 40) undoStack.shift();
-  if (elBtnUndo) elBtnUndo.disabled = false;
+    selectionB: Array.from(selectedNodesB),
+    dirty: doc.dirty
+  };
 }
 
-function undo() {
-  const snap = undoStack.pop();
-  if (!snap) return false;
+function restoreDocState(snap) {
   doc.vertices = snap.vertices;
   doc.faces = snap.faces;
   doc.freeLines = snap.freeLines || [];
   doc.namedSets = snap.namedSets || {};
+  doc.dirty = snap.dirty !== undefined ? snap.dirty : true;
   selectedNodes.clear();
   for (const vi of snap.selection) {
     if (vi >= 0 && vi < doc.vertices.length) selectedNodes.add(vi);
@@ -766,7 +771,44 @@ function undo() {
   hoveredFace = -1;
   rebuildVisuals();
   syncDocHeader();
+}
+
+// The auto skin cleanup runs on a timer after each edit; settle it before
+// capturing history so undo/redo never race with it.
+function flushSkinRedraw() {
+  if (!skinRedrawTimer) return;
+  clearTimeout(skinRedrawTimer);
+  skinRedrawTimer = null;
+  redrawSkin({ silent: true });
+}
+
+function clearHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+}
+
+function pushUndoSnapshot() {
+  undoStack.push(captureDocState());
+  if (undoStack.length > UNDO_DEPTH) undoStack.shift();
+  redoStack.length = 0;
+  syncDocHeader();
+}
+
+function undo() {
+  if (undoStack.length === 0) return false;
+  flushSkinRedraw();
+  redoStack.push(captureDocState());
+  restoreDocState(undoStack.pop());
   showToast('Undid last mesh edit');
+  return true;
+}
+
+function redo() {
+  if (redoStack.length === 0) return false;
+  flushSkinRedraw();
+  undoStack.push(captureDocState());
+  restoreDocState(redoStack.pop());
+  showToast('Redid mesh edit');
   return true;
 }
 
@@ -787,7 +829,7 @@ function loadFromTopology(topo, { id = 'untitled_mesh', title = 'Untitled Mesh',
     }
   }
   selectedNodes.clear();
-  undoStack.length = 0;
+  clearHistory();
   hoveredNode = -1;
   hoveredLink = -1;
   hoveredFace = -1;
@@ -824,7 +866,7 @@ async function openMeshById(meshId) {
       }
       selectedNodes.clear();
       selectedNodesB.clear();
-      undoStack.length = 0;
+      clearHistory();
       hoveredNode = -1;
       hoveredLink = -1;
       hoveredFace = -1;
@@ -1017,6 +1059,9 @@ function bindViewportEvents() {
       }
       if (undoStack.length > 0) {
         ops.push({ label: '↶ Undo', run: () => undo() });
+      }
+      if (redoStack.length > 0) {
+        ops.push({ label: '↷ Redo', run: () => redo() });
       }
       return ops;
     }
@@ -1406,6 +1451,9 @@ function bindViewportEvents() {
     } else if (e.altKey && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault();
       swapSelections();
+    } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+      e.preventDefault();
+      redo();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       undo();
@@ -2041,6 +2089,7 @@ function redrawSkin({ silent = false } = {}) {
     cleanFaces.push(dedup);
   }
 
+  if (!silent && removed > 0) pushUndoSnapshot();
   doc.faces = cleanFaces;
   hoveredFace = -1;
   rebuildVisuals();
@@ -3833,6 +3882,7 @@ document.getElementById('btn-ms-open').addEventListener('click', showOpenModal);
 document.getElementById('btn-ms-save').addEventListener('click', triggerSave);
 document.getElementById('btn-ms-save-as').addEventListener('click', showSaveAsModal);
 document.getElementById('btn-ms-undo').addEventListener('click', undo);
+if (elBtnRedo) elBtnRedo.addEventListener('click', redo);
 document.getElementById('btn-ms-reset-cam').addEventListener('click', () => {
   meshGroup.quaternion.identity();
   targetZoom = 6.2;
@@ -4534,6 +4584,8 @@ async function boot() {
     deleteCoPlanarLinks,
     addCoPlanarLink,
     coPlanarityCheck,
+    undo,
+    redo,
     getNamedSets: () => doc.namedSets,
     getSelection: () => Array.from(selectedNodes)
   };
