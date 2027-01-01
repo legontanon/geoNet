@@ -1,0 +1,189 @@
+# Architecture
+
+Net3 is becoming a **generic cell-based game engine**, with Net3 (rotate tiles to power a spanning tree) as its first game. Net3 must stay playable at every step. The long-term target is a framework capable of MUSH-style, D&D-like games.
+
+This document maps what exists today, labels each part as **engine**, **game** or **tool**, and lists the seams to cut. It describes code as of commit `b175c9b`.
+
+## 1. Target layers
+
+```mermaid
+flowchart TB
+  subgraph Tools
+    MS[Mesh Studio] --- TS[Things Studio] --- LF[LevelFactoryEditor] --- TV[Telemetry dashboard] --- AI[AI chat]
+  end
+  subgraph Game["Game: Net3"]
+    RULES[Rules: masks, power, rotate, lock, hex flip]
+    GEN[Generators, solver, verifiers, shakeups]
+    PIECES[Piece renderer: pipes, hubs, pucks, crystal]
+  end
+  subgraph Engine
+    TOPO[Cell graph: topology from meshes]
+    VIEW[Board view: scene, camera, orbit, picking, cell slabs]
+    THINGS[Things: props placed on cells]
+    CONTENT[Content store: kinds, ids, extends, resolve]
+    REG[Plugin registries with paramSchema]
+    LOG[Event log and telemetry]
+  end
+  Tools --> Game --> Engine
+  Tools --> Engine
+  SERVER[server.py: static files, object store, telemetry, AI proxy, SSE] --- CONTENT
+```
+
+| Layer | Owns | Must not know about |
+|---|---|---|
+| **Engine** | Meshes and cell graphs, board rendering and input, Things, the content store, registries, event logging | Masks, power, pipes, tiers, StartPoint |
+| **Game** (Net3) | Cell state, actions, win and evaluation rules, generation and verification, piece visuals, game content kinds | Editor UIs |
+| **Tool** | Authoring UIs, the AI chat, dashboards | Nothing; tools may depend on both layers |
+
+## 2. Module map (today)
+
+JS lives in [static/js/](static/js/). "Layer" is where the module belongs; "Coupling" is what stops it being there today.
+
+| Module | Lines | Layer | Role | Coupling / notes |
+|---|---:|---|---|---|
+| [topology.js](static/js/topology.js) | 1070 | engine | Mesh presets, polygon→cell-graph builder, custom-mesh registry, face selectors, declarative edits, validation, introspection | Builds Net3's `hexVertices`/`faceHexButtons` inside the generic builder. Header still says "Net3 topology". Depends on global `THREE` for vectors. |
+| [config.js](static/js/config.js) | 114 | engine + game | `GFX` render/camera/light settings and the colour palette | Palette and geometry keys are Net3 pieces (`pipePowered`, `puck…`). |
+| [engine.js](static/js/engine.js) | 1648 | **mixed** | `Net3Engine`: Three.js scene, camera, orbit, picking, render-on-demand **and** Net3 state, rules, piece visuals, timers, telemetry hooks | The main seam; see §6.1. |
+| [solver.js](static/js/solver.js) | 676 | game | Seeds/RNG, mask rotation, tree generation, DSU solver, difficulty, `evaluateNetwork` | `mulberry32`/`parseSeed`/`formatSeed` are generic utilities. |
+| [factory_registries.js](static/js/factory_registries.js) | 315 | game (engine pattern) | Tree generators, verifiers, runtimes, markers; each entry has `paramSchema` | The `paramSchema` registry pattern is the generic part worth promoting. |
+| [level_factory.js](static/js/level_factory.js) | 258 | game | Factory spec → playable level (mesh + NamedSet gameField → generator → verifier → runtime) | `extractGameFieldTopology` is generic (sub-graph from a NamedSet). |
+| [level_runner.js](static/js/level_runner.js) | 338 | mixed | Applies a resolved `net3_level_v2`: theme, board, shakeup, dive/end animations, SSE live preview | Camera animations are generic; `unscramble_reveal` and `power_wave` are Net3. |
+| [thing_runtime.js](static/js/thing_runtime.js) | 390 | engine | Resolve and place Things (mesh + palette + materials) on cells | Only used for StartPoint markers today. |
+| [telemetry.js](static/js/telemetry.js) | 293 | mixed | Attempt/event recording, offline queue, delivery | Event vocabulary is Net3 (`recordRotate`, `recordHexFlip`). |
+| [main.js](static/js/main.js) | 147 | game entry | Runtime page (`index.html`): URL params, HUD, level boot | — |
+| [editor.js](static/js/editor.js) | 759 | tool | LevelFactoryEditor page | — |
+| [mesh_studio.js](static/js/mesh_studio.js) | 4578 | tool | Mesh Studio page: A/B selection, ~25 geometry ops, snapshot undo, save/load, AI adapter | Geometry ops are generic but entangled with UI state; see §6.4. |
+| [mesh_graft.js](static/js/mesh_graft.js) | 149 | tool | Graft algorithm + panel, used by Mesh Studio | — |
+| [meshes_menu.js](static/js/meshes_menu.js) | 474 | tool | Mesh browser inside the LevelFactoryEditor | — |
+| [thing_studio.js](static/js/thing_studio.js) | 1163 | tool | Things Studio page | Own Three.js viewport (duplicated). |
+| [ai_chat.js](static/js/ai_chat.js) | 1206 | tool | Shared chat window, streaming, action protocol, per-page adapters | Prompt and generic actions are Net3-flavoured. |
+| [telemetry_view.js](static/js/telemetry_view.js) | 416 | tool | Telemetry dashboard | Uses `scoreDifficulty`. |
+| [mesh_editor.js](static/js/mesh_editor.js) | 565 | **dead** | Older voxel/OBJ editor (`mountMeshEditor`) | Imported by nothing. Uses `/api/objects/meshes`. |
+
+Python (stdlib only):
+
+| File | Lines | Layer | Role |
+|---|---:|---|---|
+| [server.py](server.py) | 816 | engine (with Net3 kind list) | Static files, object store `/api/objects/{kind}/{id}`, `/api/meshes`, level resolution (`extends`, slots), SSE previews, telemetry JSONL, AI proxy |
+| [mesh_introspect.py](mesh_introspect.py) | 295 | engine | Server-side introspection for the AI; **re-implements** 9 presets in Python |
+| [mesh_check.py](mesh_check.py) | 55 | engine | Polygon-mesh validator (CLI + used by server) |
+| [ghost_mesh.py](ghost_mesh.py), [torus_mesh.py](torus_mesh.py) | — | tool | One-shot parametric mesh generators |
+| [repo_bundler.py](repo_bundler.py), [skeleton_updater_template.py](skeleton_updater_template.py) | — | dev tooling | Context bundles for external LLMs; anchored patch template |
+
+Pages: `index.html` → `main.js`, `editor.html` → `editor.js`, `mesh_editor.html` → `mesh_studio.js`, `thing_editor.html` → `thing_studio.js`, `telemetry.html` → `telemetry_view.js`. All load Three.js r128 and Tailwind from CDNs.
+
+Import graph (engine-ish modules have no project imports):
+
+```
+topology  solver  config  mesh_graft  telemetry          (leaves)
+thing_runtime → topology
+engine        → config, topology, thing_runtime, solver
+level_runner  → config, topology, solver
+registries    → solver
+level_factory → topology, registries
+main          → engine, telemetry, level_runner, ai_chat
+editor        → engine, registries, level_factory, level_runner, ai_chat, meshes_menu
+mesh_studio   → mesh_graft, config, topology, ai_chat
+thing_studio  → topology, thing_runtime, ai_chat
+```
+
+## 3. Core data model
+
+### 3.1 Topology (the cell graph)
+Built by `buildPolygonTopology` in [topology.js](static/js/topology.js) from raw polygons. Vertices are welded, centred and scaled to unit radius.
+
+| Field | Meaning | Layer |
+|---|---|---|
+| `N`, `M` | Cell (face) and edge counts | engine |
+| `vertices`, `vertexNormals` | `THREE.Vector3[]` | engine |
+| `faces[f]` | Vertex indices of cell `f` (winding defines side order) | engine |
+| `faceSides[f]` | Side count (`Uint8Array`) | engine |
+| `faceEdges[f][k]` | Edge id on local side `k` | engine |
+| `edgeFaces[e]` | `[f0, f1]`, `-1` when open | engine |
+| `edgeLocalIdx[e]` | Local side index of `e` in each face | engine |
+| `faceAdj[f]`, `vertexFaces[v]` | Neighbour cells; `{faceId, corner}` per vertex | engine |
+| `faceOrientation` | Optional ±1, set by `flipNormals` edits | engine |
+| `hexVertices`, `faceHexButtons` | Degree-6 all-triangle vertices for the hex-flip move | **game** |
+| `presetId`, `presetLabel` | Source mesh identity | engine |
+
+Cell ids are **positional**: they change when the source mesh changes. Levels, masks, `preLockedFaces` and AI face references all depend on that ordering.
+
+### 3.2 Net3 game state
+`engine.game`: `solvedMasks`, `currentMasks` (`Uint8Array`, bit `k` = pipe on side `k`), `rootFace`, `seed`, `solver`, `difficulty`, `evalRes`. Lock flags live in `engine.tileData[f].locked`, mixed with render bookkeeping.
+
+### 3.3 Meshes
+Stored in `static/levels/meshes/{id}.json` with `format`: `polygons` (`vertices`, `faces`, optional `namedSets`), `obj`, `voxels`, or `mesh_edit` (`baseMesh` + declarative `edits`). Built-ins are generated by code in `MESH_PRESETS`. NamedSets are vertex-index lists.
+
+### 3.4 Content store
+`server.py` maps `/api/objects/{kind}/{id}` to `static/levels/{kind}/{id}.json`. Ids match `[A-Za-z0-9_-]{1,80}`. Kinds: `boards, dive_anims, end_anims, level_factories, levels, loggers, materials, meshes, palettes, shakeups, themes, things`. Levels compose other objects by id in named slots; `GET /api/levels/{id}/resolved` inlines them and follows `extends`. Writes are not schema- or reference-checked.
+
+| Kind | Generic or Net3 | References |
+|---|---|---|
+| meshes, materials, palettes, things | generic | things → mesh, palette; palette → materials |
+| themes, dive_anims, end_anims, loggers | mostly generic (theme colour names are Net3) | — |
+| boards, shakeups, level_factories | Net3 | board/factory → mesh |
+| levels | Net3 composition (`format: net3_level_v2`) | all slots |
+
+## 4. Runtime flows
+
+**Play a stored level**: `index.html?level=ID` → `main.js` fetches `/api/levels/ID/resolved` → `loadResolvedLevel` applies the theme, registers any inline custom mesh, calls `engine.loadCustomTree` or `engine.loadLevel`, computes the shakeup, then runs the dive animation.
+
+**Build a level**: LevelFactoryEditor → `buildLevelFromFactory`: resolve mesh + NamedSets → extract gameField sub-graph (renumbers cells) → tree generator → StartPoint → verifier → `levelSpec` with string slot ids → saved via `/api/objects/levels/{id}`.
+
+**AI actions**: the model emits fenced `net3-action` JSON. The host page adapter runs it first; otherwise generic actions hit `/api/objects`, `/api/ai/schema`, `/api/ai/preview`. Previews reach open runtimes over SSE (`/api/events`). Action results are not fed back to the model automatically.
+
+## 5. Conventions
+- Stdlib-only Python; vanilla ES modules; global `THREE` r128.
+- No `alert()`/`confirm()`; render-on-demand (`requestRender`) and capped DPR.
+- Registries expose `paramSchema` so editors can build forms and the AI can discover parameters.
+
+## 6. Seams and coupling
+
+### 6.1 `Net3Engine` does three jobs
+Split into:
+1. **`BoardView`** (engine): scene, lights, camera, orbit, zoom, slerp-to-normal, render-on-demand, inner shell, merged cell slabs with per-cell colour, picking that returns `{cellId}`.
+2. **`Net3Game`** (game, no `THREE`): state (`masks`, `locks`, `root`), actions `rotate`/`toggleLock`/`flipHex`/`reveal`, `evaluate`, `isWon`, serialize/restore.
+3. **`Net3Pieces`** (game): instanced pipes, elbows, hubs, pucks, lock dots, hex buttons, server crystal; driven by `Net3Game` state.
+
+Input then becomes: `BoardView` reports `{cellId, button, modifiers}` → the game maps it to an action → the action returns events → telemetry records the events and the pieces redraw. The same action objects serve undo, replay, telemetry and, later, networked play.
+
+### 6.2 Topology carries a game rule
+Move hex-vertex detection out of `buildPolygonTopology` into the Net3 module. Keep the builder purely geometric.
+
+### 6.3 Two sources of mesh truth
+`mesh_introspect.py` rebuilds 9 of the 25 presets in Python (geodesic, dodecahedron, pentakis, disdyakis, quad cube) and stored `polygons` meshes; bevel, torus and voxel presets 404 on `/api/ai/mesh/{id}`. Face order must match the JS builder exactly or AI face ids are wrong. Options: (a) parity tests, (b) have the browser post introspection, or (c) bake presets to JSON once. Validation is also duplicated (`mesh_check.py` vs `validateMeshTopology`).
+
+### 6.4 Mesh Studio ops are not replayable
+Ops read selections from module state (vertex-index `Set`s A/B), mutate `doc` in place, and take full snapshots (`pushUndoSnapshot`, 40 deep). `addCoPlanarLink` and `redrawSkin` mutate without a snapshot. The procedural editor needs ops as pure `(mesh, selection, params) → mesh` functions plus selections that survive upstream edits (rules or stable names instead of raw indices).
+
+### 6.5 Duplicated tool plumbing
+Mesh Studio and Things Studio each build their own viewport; mesh list/load/save is repeated in Mesh Studio, the graft panel and the meshes menu. Meshes are reachable at both `/api/meshes` (with usage info and delete protection) and `/api/objects/meshes` (plain store, no delete protection); both use `static/levels/meshes/`.
+
+### 6.6 Content kinds are hard-coded
+The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A game should declare its kinds and slots; the engine should own storage, `extends`, resolution, and (new) schema and reference validation.
+
+## 7. Known issues found while mapping
+- `mesh_editor.js` is dead code.
+- Masks are `Uint8Array`: cells with more than 8 sides cannot hold a mask.
+- `levels/geo_180_a_preview.json` references a missing factory `geo_180_a`.
+- Parallel `ds_*` and `*_deathstar` objects in several kinds look like duplicates.
+- `/api/ai/proxy` forwards to any `http(s)` URL. Safe only while the server stays on `127.0.0.1` or a private forwarded port.
+- Three.js and Tailwind come from CDNs; pages do not work offline.
+
+## 8. Migration order
+Each step keeps Net3 playable and is covered by the smoke tests before it lands.
+
+1. **Smoke tests**: every page loads without console errors; levels resolve; meshes validate; JS/Python preset parity.
+2. **Remove dead code and fix dangling data** (`mesh_editor.js`, missing factory ref, duplicate objects after review).
+3. **Move hex detection** out of `topology.js` (§6.2).
+4. **Extract `Net3Game`** from `engine.js` with no behaviour change; add rule-level tests (rotate, evaluate, win) that need no browser.
+5. **Extract `BoardView` and `Net3Pieces`**; `Net3Engine` becomes a thin composition kept for compatibility.
+6. **Game-declared content kinds** and server-side schema/reference validation.
+7. **Procedural Mesh Studio**: pure ops, op list, redo, step panel, durable selections.
+8. **Shared tool viewport and mesh I/O**; vendor Three.js and Tailwind.
+
+## 9. Open decisions
+- **Where authoritative rules run.** Rules are JS-only today; the server is Python. A multiplayer or MUSH-style game needs server-side rules: Node, a Python port, or a shared declarative rule format.
+- **Cell identity.** Positional ids break when meshes change. Stable cell ids (or id maps per mesh revision) matter for saved games, levels and procedural meshes.
+- **Cell state model.** Net3 needs one mask per cell. Richer games need layers (terrain, occupants, items) and entities that move between cells. Decide before generalising `Net3Game`'s state.
+- **Three.js version.** r128 is old; upgrading touches every renderer and is best done once `BoardView` exists.
