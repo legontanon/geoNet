@@ -33,6 +33,20 @@ Optional flags:
 python3 server.py --host 127.0.0.1 --port 8080 --data data/geodesic_net_telemetry.jsonl
 ```
 
+### Tests
+
+The app needs nothing beyond Python; the tests need Node 20+ and Playwright's Chromium.
+
+```bash
+npm install && npx playwright install chromium   # once
+npm test              # everything (~1 min)
+npm run test:unit     # Node: topology invariants, masks, solver, JS/Python parity (tests/unit)
+npm run test:py       # Python: content references, mesh checks, HTTP API (tests/py)
+npm run test:e2e      # Playwright: pages, levels, Mesh Studio undo/renewal, AI chat (tests/e2e)
+```
+
+Tests that need the server run it from a temporary copy of the app (`tests/support/server_copy.py`), so they never write into `static/levels`. Known bugs are kept as `test.fixme` until fixed.
+
 ---
 
 ## Controls

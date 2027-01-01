@@ -8,3 +8,6 @@ net3_repo_bundle_*.md
 ~*
 static/levels/levels/*_preview.json
 
+node_modules/
+test-results/
+playwright-report/

@@ -152,7 +152,7 @@ Input then becomes: `BoardView` reports `{cellId, button, modifiers}` → the ga
 Done: `findHexFlipVertices(topo)` in `net3_hex.js` returns `{ vertices, faceButtons }`; `Net3Engine._buildVisuals` stores it as `engine.hex`. The builder is purely geometric.
 
 ### 6.3 Two sources of mesh truth
-`mesh_introspect.py` rebuilds 9 of the 25 presets in Python (geodesic, dodecahedron, pentakis, disdyakis, quad cube) and stored `polygons` meshes; bevel, torus and voxel presets 404 on `/api/ai/mesh/{id}`. Face order must match the JS builder exactly or AI face ids are wrong. Options: (a) parity tests, (b) have the browser post introspection, or (c) bake presets to JSON once. Validation is also duplicated (`mesh_check.py` vs `validateMeshTopology`).
+`mesh_introspect.py` rebuilds 9 of the 25 presets in Python (geodesic, dodecahedron, pentakis, disdyakis, quad cube) and stored `polygons` meshes; bevel, torus and voxel presets 404 on `/api/ai/mesh/{id}`. Face order must match the JS builder exactly or AI face ids are wrong; `tests/unit/parity.test.mjs` now checks counts, centroids and neighbours for those 9. Remaining options: have the browser post introspection, or bake presets to JSON once. Validation is also duplicated (`mesh_check.py` vs `validateMeshTopology`). `buildTopologyByPreset` silently falls back to `geo_180` for unknown ids, which hides broken meshes.
 
 ### 6.4 Mesh Studio ops are not replayable
 Ops read selections from module state (vertex-index `Set`s A/B), mutate `doc` in place, and take full snapshots (`pushUndoSnapshot`, 40 deep) with redo (`captureDocState`/`restoreDocState`). Every mutating op, including namedSet add/delete/combine and a manual Redraw Skin, records one undo step; the timed auto skin cleanup folds into the preceding step and is flushed before undo/redo. The procedural editor needs ops as pure `(mesh, selection, params) → mesh` functions plus selections that survive upstream edits (rules or stable names instead of raw indices).
@@ -166,7 +166,11 @@ The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A
 ## 7. Known issues found while mapping
 - Removed: `mesh_editor.js` (dead voxel/OBJ dialog). Its builders live on in `topology.js`; the only unique feature, an OBJ paste/upload UI, is a candidate for Mesh Studio import later.
 - Fixed: masks are now `Uint32Array` (`MASK_MAX_SIDES` = 32 in `solver.js`, use `fullMask(sides)`). Telemetry mask strings are fixed-width hex per cell (`mask_hex_width` = ceil(maxSides/4); 1 for triangle/quad boards, unchanged from before).
-- Levels with a `masks`/`edges` board source fire victory (and a `solved` telemetry record) on load, because `loadCustomTree` checks victory before the level runner applies the shakeup.
+- Levels with a `masks`/`edges` board source fire victory (and a `solved` telemetry record) on load, because `loadCustomTree` checks victory before the level runner applies the shakeup (`tests/e2e/telemetry.spec.mjs`, fixme).
+- The runtime only registers stored meshes picked from the Meshes menu; `index.html?mesh=<stored id>` falls back to `geo_180` (fixme in `tests/e2e/smoke.spec.mjs`).
+- Fixed: `meshes/mesh_deathstar_dish` lacked `"format": "mesh_edit"`, so `death_star_80` failed to load and fell back to a 180-tile board.
+- Fixed: mesh delete protection ignored level factories (`meshId`, custom StartPoint marker).
+- `meshes/fantasma_copy` and `meshes/unskinned_icoplus` are open WIP meshes, allowlisted in the content tests.
 - Removed: `levels/geo_180_a_preview.json` (referenced a missing factory `geo_180_a`).
 - Parallel `ds_*` and `*_deathstar` objects in several kinds look like duplicates.
 - `/api/ai/proxy` forwards to any `http(s)` URL. Safe only while the server stays on `127.0.0.1` or a private forwarded port.
@@ -175,7 +179,7 @@ The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A
 ## 8. Migration order
 Each step keeps Net3 playable and is covered by the smoke tests before it lands.
 
-1. **Smoke tests**: every page loads without console errors; levels resolve; meshes validate; JS/Python preset parity.
+1. **Smoke tests**. Done: `npm test` (see README); every page loads without console errors; levels resolve and build their own board; references and meshes validate; JS/Python preset parity.
 2. **Remove dead code and fix dangling data**. Done: `mesh_editor.js`, missing factory ref. Pending: duplicate objects after review.
 3. **Move hex detection** out of `topology.js` (§6.2). Done.
 4. **Extract `Net3Game`** from `engine.js` with no behaviour change; add rule-level tests (rotate, evaluate, win) that need no browser.
