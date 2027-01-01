@@ -792,9 +792,9 @@ function clearHistory() {
 let pendingRenewal = null;
 
 // After an edit, new vertices (and vertices that had no faces before it) join a
-// custom namedSet S when one of their faces has >= 2 vertices already in S and no
-// pre-existing vertex outside S; repeated until stable. Keeps splits/extrusions
-// inside a game field in the field.
+// custom namedSet S when one of their faces has >= 2 vertices already in S.
+// Only those new vertices join; pre-existing vertices never change membership.
+// Repeated until stable so multi-ring extrusions inside a field stay in it.
 // Ops that renumber or replace vertices (weld, delete, graft) remap sets
 // themselves and are skipped.
 function renewNamedSets() {
@@ -814,14 +814,14 @@ function renewNamedSets() {
   for (const [name, arr] of Object.entries(doc.namedSets)) {
     if (isBuiltinNamedSet(name) || !Array.isArray(arr)) continue;
     const members = new Set(arr);
-    const faces = doc.faces.filter(fv => fv.some(isCandidate) && fv.every(vi => isCandidate(vi) || members.has(vi)));
+    const faces = doc.faces.filter(fv => fv.some(isCandidate));
     let joined = 0;
     for (let grew = true; grew;) {
       grew = false;
       for (const fv of faces) {
         if (fv.filter(vi => members.has(vi)).length < 2) continue;
         for (const vi of fv) {
-          if (!members.has(vi)) { members.add(vi); joined++; grew = true; }
+          if (isCandidate(vi) && !members.has(vi)) { members.add(vi); joined++; grew = true; }
         }
       }
     }
