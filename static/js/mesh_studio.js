@@ -734,6 +734,7 @@ function scheduleSkinRedraw(delayMs = 350) {
 
 function markDirty(isDirty = true) {
   doc.dirty = Boolean(isDirty);
+  if (isDirty) renewNamedSets();
   syncDocHeader();
   if (isDirty) scheduleSkinRedraw();
 }
@@ -787,8 +788,55 @@ function clearHistory() {
   redoStack.length = 0;
 }
 
+// Captured with each undo snapshot so the edit that follows can renew namedSets.
+let pendingRenewal = null;
+
+// After an edit, new vertices (and vertices that had no faces before it) join a
+// custom namedSet S when one of their faces has >= 2 vertices already in S and no
+// pre-existing vertex outside S; repeated until stable. Keeps splits/extrusions
+// inside a game field in the field.
+// Ops that renumber or replace vertices (weld, delete, graft) remap sets
+// themselves and are skipped.
+function renewNamedSets() {
+  const pre = pendingRenewal;
+  pendingRenewal = null;
+  if (!pre) return;
+  const V = doc.vertices.length;
+  if (V < pre.vertices.length) return;
+  for (let i = 0; i < pre.vertices.length; i++) {
+    if (doc.vertices[i] !== pre.vertices[i]) return;
+  }
+  const hadFace = new Set();
+  for (const fv of pre.faces) for (const vi of fv) hadFace.add(vi);
+  const isCandidate = vi => vi >= pre.vertices.length || !hadFace.has(vi);
+
+  let changed = false;
+  for (const [name, arr] of Object.entries(doc.namedSets)) {
+    if (isBuiltinNamedSet(name) || !Array.isArray(arr)) continue;
+    const members = new Set(arr);
+    const faces = doc.faces.filter(fv => fv.some(isCandidate) && fv.every(vi => isCandidate(vi) || members.has(vi)));
+    let joined = 0;
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const fv of faces) {
+        if (fv.filter(vi => members.has(vi)).length < 2) continue;
+        for (const vi of fv) {
+          if (!members.has(vi)) { members.add(vi); joined++; grew = true; }
+        }
+      }
+    }
+    if (joined > 0) {
+      doc.namedSets[name] = Array.from(members).sort((a, b) => a - b);
+      changed = true;
+    }
+  }
+  if (changed) renderNamedSetsUI();
+}
+
 function pushUndoSnapshot() {
-  undoStack.push(captureDocState());
+  const snap = captureDocState();
+  pendingRenewal = { vertices: doc.vertices.slice(), faces: snap.faces };
+  undoStack.push(snap);
   if (undoStack.length > UNDO_DEPTH) undoStack.shift();
   redoStack.length = 0;
   syncDocHeader();
