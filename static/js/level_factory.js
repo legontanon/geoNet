@@ -12,6 +12,7 @@ import {
   TREE_GENERATORS,
   VERIFIERS,
   RUNTIMES,
+  STARTPOINT_MARKERS,
   getDefaultParams
 } from './factory_registries.js';
 
@@ -148,7 +149,7 @@ export async function buildLevelFromFactory(factorySpec, opts = {}) {
 
   // Also preload custom StartPoint marker mesh if it's stored in /api/meshes
   const sp = spec.startPoint || {};
-  if (sp.markerMeshId && !CUSTOM_MESHES[sp.markerMeshId] && !MESH_PRESETS[sp.markerMeshId]) {
+  if (sp.markerMeshId && !STARTPOINT_MARKERS[sp.markerMeshId] && !CUSTOM_MESHES[sp.markerMeshId] && !MESH_PRESETS[sp.markerMeshId]) {
     try {
       const mr = await fetch(`/api/meshes/${encodeURIComponent(sp.markerMeshId)}`);
       if (mr.ok) registerCustomMesh(await mr.json());
