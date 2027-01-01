@@ -58,7 +58,6 @@ JS lives in [static/js/](static/js/). "Layer" is where the module belongs; "Coup
 | [thing_studio.js](static/js/thing_studio.js) | 1163 | tool | Things Studio page | Own Three.js viewport (duplicated). |
 | [ai_chat.js](static/js/ai_chat.js) | 1206 | tool | Shared chat window, streaming, action protocol, per-page adapters | Prompt and generic actions are Net3-flavoured. |
 | [telemetry_view.js](static/js/telemetry_view.js) | 416 | tool | Telemetry dashboard | Uses `scoreDifficulty`. |
-| [mesh_editor.js](static/js/mesh_editor.js) | 565 | **dead** | Older voxel/OBJ editor (`mountMeshEditor`) | Imported by nothing. Uses `/api/objects/meshes`. |
 
 Python (stdlib only):
 
@@ -163,12 +162,12 @@ Mesh Studio and Things Studio each build their own viewport; mesh list/load/save
 The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A game should declare its kinds and slots; the engine should own storage, `extends`, resolution, and (new) schema and reference validation.
 
 ## 7. Known issues found while mapping
-- `mesh_editor.js` is dead code.
+- Removed: `mesh_editor.js` (dead voxel/OBJ dialog). Its builders live on in `topology.js`; the only unique feature, an OBJ paste/upload UI, is a candidate for Mesh Studio import later.
 - Masks are `Uint8Array`: cells with more than 8 sides cannot hold a mask.
-- `levels/geo_180_a_preview.json` references a missing factory `geo_180_a`.
+- Removed: `levels/geo_180_a_preview.json` (referenced a missing factory `geo_180_a`).
 - Parallel `ds_*` and `*_deathstar` objects in several kinds look like duplicates.
 - `/api/ai/proxy` forwards to any `http(s)` URL. Safe only while the server stays on `127.0.0.1` or a private forwarded port.
-- Three.js and Tailwind come from CDNs; pages do not work offline.
+- Tailwind still comes from its CDN, so pages do not work fully offline (Three.js is vendored).
 
 ## 8. Migration order
 Each step keeps Net3 playable and is covered by the smoke tests before it lands.
