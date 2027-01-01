@@ -141,6 +141,17 @@ def find_mesh_references(mesh_id: str) -> list[str]:
                     refs.append(f"things/{data.get('id', f.stem)}")
             except Exception:
                 pass
+    # 5. Level factories: the board mesh or a custom StartPoint marker mesh
+    factories_dir = LEVELS_DIR / "level_factories"
+    if factories_dir.exists():
+        for f in sorted(factories_dir.glob("*.json")):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                sp = data.get("startPoint") if isinstance(data.get("startPoint"), dict) else {}
+                if mesh_id in (data.get("meshId"), sp.get("markerMeshId")):
+                    refs.append(f"level_factories/{data.get('id', f.stem)}")
+            except Exception:
+                pass
     return refs
 
 
