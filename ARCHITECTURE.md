@@ -41,8 +41,9 @@ JS lives in [static/js/](static/js/). "Layer" is where the module belongs; "Coup
 
 | Module | Lines | Layer | Role | Coupling / notes |
 |---|---:|---|---|---|
-| [topology.js](static/js/topology.js) | 1070 | engine | Mesh presets, polygon→cell-graph builder, custom-mesh registry, face selectors, declarative edits, validation, introspection | Builds Net3's `hexVertices`/`faceHexButtons` inside the generic builder. Header still says "Net3 topology". Depends on global `THREE` for vectors. |
+| [topology.js](static/js/topology.js) | 1070 | engine | Mesh presets, polygon→cell-graph builder, custom-mesh registry, face selectors, declarative edits, validation, introspection | Builder is purely geometric (hex-flip detection moved to `net3_hex.js`). Header still says "Net3 topology". Depends on global `THREE` for vectors. |
 | [config.js](static/js/config.js) | 114 | engine + game | `GFX` render/camera/light settings and the colour palette | Palette and geometry keys are Net3 pieces (`pipePowered`, `puck…`). |
+| [net3_hex.js](static/js/net3_hex.js) | 17 | game | `findHexFlipVertices`: degree-6 all-triangle vertices for the hex-flip move | Used by `engine.js` and `ai_chat.js` (`hexCapCount`). |
 | [engine.js](static/js/engine.js) | 1648 | **mixed** | `Net3Engine`: Three.js scene, camera, orbit, picking, render-on-demand **and** Net3 state, rules, piece visuals, timers, telemetry hooks | The main seam; see §6.1. |
 | [solver.js](static/js/solver.js) | 676 | game | Seeds/RNG, mask rotation, tree generation, DSU solver, difficulty, `evaluateNetwork` | `mulberry32`/`parseSeed`/`formatSeed` are generic utilities. |
 | [factory_registries.js](static/js/factory_registries.js) | 315 | game (engine pattern) | Tree generators, verifiers, runtimes, markers; each entry has `paramSchema` | The `paramSchema` registry pattern is the generic part worth promoting. |
@@ -102,7 +103,6 @@ Built by `buildPolygonTopology` in [topology.js](static/js/topology.js) from raw
 | `edgeLocalIdx[e]` | Local side index of `e` in each face | engine |
 | `faceAdj[f]`, `vertexFaces[v]` | Neighbour cells; `{faceId, corner}` per vertex | engine |
 | `faceOrientation` | Optional ±1, set by `flipNormals` edits | engine |
-| `hexVertices`, `faceHexButtons` | Degree-6 all-triangle vertices for the hex-flip move | **game** |
 | `presetId`, `presetLabel` | Source mesh identity | engine |
 
 Cell ids are **positional**: they change when the source mesh changes. Levels, masks, `preLockedFaces` and AI face references all depend on that ordering.
@@ -147,7 +147,7 @@ Split into:
 Input then becomes: `BoardView` reports `{cellId, button, modifiers}` → the game maps it to an action → the action returns events → telemetry records the events and the pieces redraw. The same action objects serve undo, replay, telemetry and, later, networked play.
 
 ### 6.2 Topology carries a game rule
-Move hex-vertex detection out of `buildPolygonTopology` into the Net3 module. Keep the builder purely geometric.
+Done: `findHexFlipVertices(topo)` in `net3_hex.js` returns `{ vertices, faceButtons }`; `Net3Engine._buildVisuals` stores it as `engine.hex`. The builder is purely geometric.
 
 ### 6.3 Two sources of mesh truth
 `mesh_introspect.py` rebuilds 9 of the 25 presets in Python (geodesic, dodecahedron, pentakis, disdyakis, quad cube) and stored `polygons` meshes; bevel, torus and voxel presets 404 on `/api/ai/mesh/{id}`. Face order must match the JS builder exactly or AI face ids are wrong. Options: (a) parity tests, (b) have the browser post introspection, or (c) bake presets to JSON once. Validation is also duplicated (`mesh_check.py` vs `validateMeshTopology`).

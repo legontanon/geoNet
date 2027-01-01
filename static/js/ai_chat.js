@@ -1,4 +1,5 @@
 import { buildTopologyByPreset, registerCustomMesh, introspectTopology } from './topology.js';
+import { findHexFlipVertices } from './net3_hex.js';
 
 // Net3 Local AI Architect — Floating, minimizable chat client with per-level threads,
 // settings (Model URL, System Message, Global & Level Memory), and live Net3 API actions.
@@ -141,10 +142,13 @@ async function executeNet3Action(action) {
       }
     } catch (_) {}
     const topo = buildTopologyByPreset(mid);
-    return introspectTopology(topo, {
-      query: action.query || null,
-      includeFaces: Boolean(action.includeFaces)
-    });
+    return {
+      ...introspectTopology(topo, {
+        query: action.query || null,
+        includeFaces: Boolean(action.includeFaces)
+      }),
+      hexCapCount: findHexFlipVertices(topo).vertices.length
+    };
   }
   if (op === 'get_schema') {
     const r = await fetch('/api/ai/schema');

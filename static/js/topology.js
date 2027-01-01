@@ -170,20 +170,9 @@ export function buildPolygonTopology(rawPolygons, opts = {}) {
     else vertexNormals[v].copy(vertices[v]).normalize();
   }
 
-  const hexVertices = [];
-  const faceHexButtons = Array.from({ length: N }, () => []);
-  for (let v = 0; v < vertices.length; v++) {
-    const inc = vertexFaces[v];
-    if (inc.length === 6 && inc.every(entry => faceSides[entry.faceId] === 3)) {
-      const hexIdx = hexVertices.length;
-      hexVertices.push(v);
-      for (const entry of inc) faceHexButtons[entry.faceId].push(hexIdx);
-    }
-  }
-
   return {
     N, M, vertices, vertexNormals, faces, faceSides, faceEdges, edgeFaces, edgeLocalIdx,
-    faceAdj, vertexFaces, hexVertices, faceHexButtons
+    faceAdj, vertexFaces
   };
 }
 
@@ -1063,7 +1052,6 @@ export function introspectTopology(topo, opts = {}) {
     edgeCount: topo.M,
     polygonTypes,
     pentagonCaps,
-    hexCapCount: topo.hexVertices.length,
     health: validateMeshTopology(topo),
     facesReturned: facesOut.length,
     faces: facesOut

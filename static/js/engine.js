@@ -3,6 +3,7 @@ import * as THREE from './three.js';
 import { LEGACY_LIGHT_SCALE, applyLegacyOutput } from './three.js';
 import { GFX, createColorPalette } from './config.js';
 import { buildTopologyByPreset, MESH_PRESETS } from './topology.js';
+import { findHexFlipVertices } from './net3_hex.js';
 import { resolveThing, buildThingPrototype, computeThingPlacement, thingTileFromTileData } from './thing_runtime.js';
 import {
   generatePuzzleForTier, runSolver, scoreDifficulty, getRotationalMasks,
@@ -26,6 +27,7 @@ export class Net3Engine {
     this.currentMeshId = 'geo_180';
     this.currentTier = 'Any';
     this.topo = null;
+    this.hex = { vertices: [], faceButtons: [] };
     this.game = null;
     this.tileData = [];
     this.triToFace = [];
@@ -334,6 +336,7 @@ export class Net3Engine {
 
   _buildVisuals() {
     this._disposeVisuals();
+    this.hex = findHexFlipVertices(this.topo);
     const { N, vertices, vertexNormals, faces, faceSides } = this.topo;
     const G = GFX.geometry;
     const M = GFX.materials;
@@ -608,13 +611,13 @@ export class Net3Engine {
     this.sphereGroup.add(this.lockDotInstMesh);
 
     // 8) Hex Vertex Flip Buttons
-    if (this.topo.hexVertices.length > 0) {
+    if (this.hex.vertices.length > 0) {
       const hexBtnGeo = new THREE.CylinderGeometry(1, 1, G.hexBtnHeight, 6);
       hexBtnGeo.rotateX(Math.PI / 2);
       this.hexBtnInstMesh = new THREE.InstancedMesh(
         hexBtnGeo,
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: M.hexBtnRoughness, metalness: M.hexBtnMetalness }),
-        this.topo.hexVertices.length
+        this.hex.vertices.length
       );
       this.hexBtnInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.sphereGroup.add(this.hexBtnInstMesh);
@@ -1009,7 +1012,7 @@ export class Net3Engine {
   }
 
   _isHexUnlocked(hexIdx) {
-    const inc = this.topo.vertexFaces[this.topo.hexVertices[hexIdx]];
+    const inc = this.topo.vertexFaces[this.hex.vertices[hexIdx]];
     for (let i = 0; i < inc.length; i++) {
       if (this.tileData[inc[i].faceId].locked) return false;
     }
@@ -1023,7 +1026,7 @@ export class Net3Engine {
       return;
     }
     const G = GFX.geometry;
-    const vIdx = this.topo.hexVertices[hexIdx];
+    const vIdx = this.hex.vertices[hexIdx];
     const vPos = this.topo.vertices[vIdx];
     const normal = this.topo.vertexNormals[vIdx];
     const ref = Math.abs(normal.y) < 0.9 ? this._dirY.set(0, 1, 0) : this._dirY.set(1, 0, 0);
@@ -1042,14 +1045,14 @@ export class Net3Engine {
 
   _updateAllHexButtons() {
     if (!this.hexBtnInstMesh || !this.topo) return;
-    for (let h = 0; h < this.topo.hexVertices.length; h++) this._updateHexButtonInstance(h);
+    for (let h = 0; h < this.hex.vertices.length; h++) this._updateHexButtonInstance(h);
     this.hexBtnInstMesh.instanceMatrix.needsUpdate = true;
     if (this.hexBtnInstMesh.instanceColor) this.hexBtnInstMesh.instanceColor.needsUpdate = true;
   }
 
   _updateHexButtonsForFace(faceId) {
     if (!this.hexBtnInstMesh || !this.topo) return;
-    for (const h of this.topo.faceHexButtons[faceId]) {
+    for (const h of this.hex.faceButtons[faceId]) {
       if (this.hoveredHexBtn === h && !this._isHexUnlocked(h)) this.hoveredHexBtn = -1;
       this._updateHexButtonInstance(h);
     }
@@ -1395,7 +1398,7 @@ export class Net3Engine {
 
   flipHexagon(hexIdx) {
     if (!this.topo || !this.game || !this._isHexUnlocked(hexIdx)) return;
-    const vIdx = this.topo.hexVertices[hexIdx];
+    const vIdx = this.hex.vertices[hexIdx];
     const inc = this.topo.vertexFaces[vIdx];
     const now = performance.now();
     let changedCount = 0;
@@ -1463,7 +1466,7 @@ export class Net3Engine {
       if (obj === this.hexBtnInstMesh) {
         const hexIdx = hit.instanceId;
         if (hexIdx !== undefined && this._isHexUnlocked(hexIdx)) {
-          const vIdx = this.topo.hexVertices[hexIdx];
+          const vIdx = this.hex.vertices[hexIdx];
           if (this._isFrontFacing(this.topo.vertexNormals[vIdx], hit.point)) {
             return { type: 'hex', id: hexIdx };
           }
