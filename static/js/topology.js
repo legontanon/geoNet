@@ -1,4 +1,5 @@
 // Generic mixed-polygon (triangles, quads, pentagons, hexagons) Net3 topology builder & presets.
+import * as THREE from './three.js';
 
 export const TETROMINO_VOXELS = {
   I: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]],

@@ -1,4 +1,6 @@
 // Net3 Things Studio — standalone editor for Things (mesh + palette + assignments + placement).
+import * as THREE from './three.js';
+import { LEGACY_LIGHT_SCALE as LS, applyLegacyOutput } from './three.js';
 // Left: mesh & NamedSets & base frame. Right: palette, assignments, material lab.
 // Center: live tile-fan stage. Bottom: permanently visible placement & stage controls.
 import { MESH_PRESETS, registerCustomMesh } from './topology.js';
@@ -151,19 +153,20 @@ function initThree() {
   camera = new THREE.PerspectiveCamera(40, w / h, 0.05, 100);
   camera.position.set(0, 0, curZoom);
   renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'default' });
+  applyLegacyOutput(renderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(w, h);
   container.appendChild(renderer.domElement);
 
-  scene.add(new THREE.HemisphereLight(0x3b4a6b, 0x0c0e12, 0.55));
-  scene.add(new THREE.AmbientLight(0x8899bb, 0.35));
-  keyLight = new THREE.DirectionalLight(0xfff2e0, stage.key);
+  scene.add(new THREE.HemisphereLight(0x3b4a6b, 0x0c0e12, 0.55 * LS));
+  scene.add(new THREE.AmbientLight(0x8899bb, 0.35 * LS));
+  keyLight = new THREE.DirectionalLight(0xfff2e0, stage.key * LS);
   keyLight.position.set(4, 6, 5);
   scene.add(keyLight);
-  const rim = new THREE.DirectionalLight(0x38bdf8, 0.9);
+  const rim = new THREE.DirectionalLight(0x38bdf8, 0.9 * LS);
   rim.position.set(-6, -3, -4);
   scene.add(rim);
-  const fill = new THREE.DirectionalLight(0xe879f9, 0.28);
+  const fill = new THREE.DirectionalLight(0xe879f9, 0.28 * LS);
   fill.position.set(-3, 4, -6);
   scene.add(fill);
 
@@ -440,7 +443,7 @@ function loop(now) {
   stageGroup.quaternion.copy(curQ);
   curZoom += (targetZoom - curZoom) * 0.14;
   camera.position.z = curZoom;
-  keyLight.intensity = stage.key;
+  keyLight.intensity = stage.key * LS;
   fxGroup.visible = stage.fx;
   if (stage.fx) {
     fxGroup.rotation.z = t * 0.02;

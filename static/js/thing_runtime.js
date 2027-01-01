@@ -1,4 +1,5 @@
 // Net3 Thing Runtime — Things = mesh + palette + per-NamedSet material assignments + tile placement.
+import * as THREE from './three.js';
 // Shared by the game engine (StartPoint markers), Things Studio, and future above-tile props.
 // NamedSets are general-purpose; ONLY the "base" set must be coplanar (tile-contact frame).
 import { buildTopologyByPreset, registerCustomMesh, MESH_PRESETS } from './topology.js';

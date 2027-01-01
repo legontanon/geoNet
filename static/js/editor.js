@@ -725,7 +725,7 @@ const aiChat = mountAiChat({
 
 // --- Boot ---
 async function boot() {
-  console.log('[LevelFactoryEditor] boot:start', { readyState: document.readyState, hasTHREE: typeof THREE !== 'undefined' });
+  console.log('[LevelFactoryEditor] boot:start', { readyState: document.readyState });
   populateRegistrySelects();
   console.log('[LevelFactoryEditor] boot:step1_registries_populated');
   await refreshObjectRefCaches();

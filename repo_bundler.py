@@ -24,6 +24,7 @@ SKIP_DIRS = {
     ".net3_installed",
     "__pycache__",
     "data",
+    "vendor",
     "node_modules",
     ".venv",
     "venv",

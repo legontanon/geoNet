@@ -1,4 +1,5 @@
 // Executes composed Net3 Level v2 specs (board, shakeup, theme, diveAnim, endAnim, logger)
+import * as THREE from './three.js';
 // and subscribes to /api/events for instant live-preview from a local AI.
 
 import { GFX } from './config.js';
@@ -117,7 +118,7 @@ function startDiveAnimation(engine, diveAnim, targetInitMasks) {
     const elapsed = now - t0;
     const p = Math.min(1, elapsed / durationMs);
     const ease = 1 - Math.pow(1 - p, 3);
-    THREE.Quaternion.slerp(startQ, endQ, engine.sphereGroup.quaternion, ease);
+    engine.sphereGroup.quaternion.slerpQuaternions(startQ, endQ, ease);
     engine.camera.position.z = startZoom + (endZoom - startZoom) * ease;
 
     if (!scrambledTriggered && elapsed >= previewMs) {

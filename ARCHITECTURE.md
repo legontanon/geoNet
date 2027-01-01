@@ -70,7 +70,7 @@ Python (stdlib only):
 | [ghost_mesh.py](ghost_mesh.py), [torus_mesh.py](torus_mesh.py) | — | tool | One-shot parametric mesh generators |
 | [repo_bundler.py](repo_bundler.py), [skeleton_updater_template.py](skeleton_updater_template.py) | — | dev tooling | Context bundles for external LLMs; anchored patch template |
 
-Pages: `index.html` → `main.js`, `editor.html` → `editor.js`, `mesh_editor.html` → `mesh_studio.js`, `thing_editor.html` → `thing_studio.js`, `telemetry.html` → `telemetry_view.js`. All load Three.js r128 and Tailwind from CDNs.
+Pages: `index.html` → `main.js`, `editor.html` → `editor.js`, `mesh_editor.html` → `mesh_studio.js`, `thing_editor.html` → `thing_studio.js`, `telemetry.html` → `telemetry_view.js`. All import Three.js r188 (vendored in `static/vendor/three/`) through `static/js/three.js`; Tailwind still comes from its CDN.
 
 Import graph (engine-ish modules have no project imports):
 
@@ -133,7 +133,7 @@ Stored in `static/levels/meshes/{id}.json` with `format`: `polygons` (`vertices`
 **AI actions**: the model emits fenced `net3-action` JSON. The host page adapter runs it first; otherwise generic actions hit `/api/objects`, `/api/ai/schema`, `/api/ai/preview`. Previews reach open runtimes over SSE (`/api/events`). Action results are not fed back to the model automatically.
 
 ## 5. Conventions
-- Stdlib-only Python; vanilla ES modules; global `THREE` r128.
+- Stdlib-only Python; vanilla ES modules; Three.js r188 imported via `static/js/three.js` (no globals). That wrapper disables colour management, renders with linear output and exposes `LEGACY_LIGHT_SCALE` (π) so r128-era themes and light intensities look the same.
 - No `alert()`/`confirm()`; render-on-demand (`requestRender`) and capped DPR.
 - Registries expose `paramSchema` so editors can build forms and the AI can discover parameters.
 
@@ -186,4 +186,4 @@ Each step keeps Net3 playable and is covered by the smoke tests before it lands.
 - **Where authoritative rules run.** Rules are JS-only today; the server is Python. A multiplayer or MUSH-style game needs server-side rules: Node, a Python port, or a shared declarative rule format.
 - **Cell identity.** Positional ids break when meshes change. Stable cell ids (or id maps per mesh revision) matter for saved games, levels and procedural meshes.
 - **Cell state model.** Net3 needs one mask per cell. Richer games need layers (terrain, occupants, items) and entities that move between cells. Decide before generalising `Net3Game`'s state.
-- **Three.js version.** r128 is old; upgrading touches every renderer and is best done once `BoardView` exists.
+- **Three.js version.** Done: upgraded r128 → r188 ahead of everything else. Adopting proper sRGB colour management later means retuning every theme.

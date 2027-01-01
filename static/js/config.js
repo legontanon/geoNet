@@ -1,4 +1,5 @@
 // Unified graphical configuration object (ready for future settings dialog).
+import * as THREE from './three.js';
 export const GFX = {
   sphereRadius: 2.6,
   animDurationMs: 120,

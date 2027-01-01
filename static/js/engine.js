@@ -1,4 +1,6 @@
 // Reusable, DOM-free Net3 3D puzzle runtime used by both Game Runtime and Level Editor.
+import * as THREE from './three.js';
+import { LEGACY_LIGHT_SCALE, applyLegacyOutput } from './three.js';
 import { GFX, createColorPalette } from './config.js';
 import { buildTopologyByPreset, MESH_PRESETS } from './topology.js';
 import { resolveThing, buildThingPrototype, computeThingPlacement, thingTileFromTileData } from './thing_runtime.js';
@@ -99,14 +101,15 @@ export class Net3Engine {
       antialias: GFX.renderer.antialias,
       powerPreference: GFX.renderer.powerPreference
     });
+    applyLegacyOutput(this.renderer);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, GFX.renderer.maxDpr));
     this.renderer.setSize(w, h);
     this.container.appendChild(this.renderer.domElement);
 
-    this.scene.add(new THREE.AmbientLight(GFX.lights.ambient.color, GFX.lights.ambient.intensity));
+    this.scene.add(new THREE.AmbientLight(GFX.lights.ambient.color, GFX.lights.ambient.intensity * LEGACY_LIGHT_SCALE));
     for (const key of ['key', 'rim', 'fill']) {
       const l = GFX.lights[key];
-      const dir = new THREE.DirectionalLight(l.color, l.intensity);
+      const dir = new THREE.DirectionalLight(l.color, l.intensity * LEGACY_LIGHT_SCALE);
       dir.position.set(...l.pos);
       this.scene.add(dir);
     }
@@ -1632,7 +1635,7 @@ export class Net3Engine {
     if (this.slerpAnim) {
       const p = Math.min(1, (now - this.slerpAnim.startTime) / this.slerpAnim.duration);
       const ease = 1 - Math.pow(1 - p, 3);
-      THREE.Quaternion.slerp(this.slerpAnim.startQ, this.slerpAnim.endQ, this.sphereGroup.quaternion, ease);
+      this.sphereGroup.quaternion.slerpQuaternions(this.slerpAnim.startQ, this.slerpAnim.endQ, ease);
       if (p >= 1) this.slerpAnim = null;
       else needsAnotherFrame = true;
     }

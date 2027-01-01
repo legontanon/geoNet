@@ -1,3 +1,5 @@
+import * as THREE from './three.js';
+import { LEGACY_LIGHT_SCALE as LS, applyLegacyOutput } from './three.js';
 import { mountGraftPanel } from './mesh_graft.js';
 // Net3 Detached Mesh Studio
 // Displays vertex Nodes (spheres), edge Links (pipes), and transparentish Polygons.
@@ -184,15 +186,16 @@ function initThree() {
     antialias: false,
     powerPreference: 'default'
   });
+  applyLegacyOutput(renderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, GFX.renderer.maxDpr));
   renderer.setSize(w, h);
   container.appendChild(renderer.domElement);
 
-  scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
-  const key = new THREE.DirectionalLight(0xffffff, 0.85);
+  scene.add(new THREE.AmbientLight(0xdbeafe, 0.72 * LS));
+  const key = new THREE.DirectionalLight(0xffffff, 0.85 * LS);
   key.position.set(5, 7, 8);
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0x38bdf8, 0.4);
+  const rim = new THREE.DirectionalLight(0x38bdf8, 0.4 * LS);
   rim.position.set(-6, -4, -5);
   scene.add(rim);
 
