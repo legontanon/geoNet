@@ -43,14 +43,19 @@ export function popcount(mask) {
   return c;
 }
 
+// Connection masks hold one bit per cell side, stored in Uint32Array.
+export const MASK_MAX_SIDES = 32;
+
+export function fullMask(sides) {
+  return sides >= 32 ? 0xFFFFFFFF : ((1 << sides) - 1) >>> 0;
+}
+
 export function rotateMaskCCW(mask, sides = 3) {
-  const full = (1 << sides) - 1;
-  return ((mask << 1) | (mask >> (sides - 1))) & full;
+  return (((mask << 1) | (mask >>> (sides - 1))) & fullMask(sides)) >>> 0;
 }
 
 export function rotateMaskCW(mask, sides = 3) {
-  const full = (1 << sides) - 1;
-  return ((mask >> 1) | (mask << (sides - 1))) & full;
+  return (((mask >>> 1) | (mask << (sides - 1))) & fullMask(sides)) >>> 0;
 }
 
 export function getRotationalMasks(mask, sides) {
@@ -207,7 +212,7 @@ function propagateSolver(topo, allowedMasks, s) {
       }
 
       const allowed = allowedMasks[f];
-      let mustOn = (1 << sides) - 1;
+      let mustOn = fullMask(sides);
       let mayOn = 0;
       let compatCount = 0;
 
@@ -407,7 +412,7 @@ function findTreePathEdges(topo, treeEdges, startFace, endFace) {
 
 function computeMasksFromTree(topo, treeEdges) {
   const { N, faceEdges } = topo;
-  const masks = new Uint8Array(N);
+  const masks = new Uint32Array(N);
   for (let f = 0; f < N; f++) {
     const fe = faceEdges[f];
     let mask = 0;
@@ -515,7 +520,7 @@ export function generateUniquePuzzle(topo, opts = {}) {
   const rootFace = leaves.length > 0 ? leaves[0] : 0;
 
   // Scramble non-invariant tiles into a random other orientation
-  const currentMasks = new Uint8Array(N);
+  const currentMasks = new Uint32Array(N);
   for (let f = 0; f < N; f++) {
     const sm = solvedMasks[f];
     const sides = faceSides[f];

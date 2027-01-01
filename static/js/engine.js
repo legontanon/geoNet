@@ -6,7 +6,7 @@ import { buildTopologyByPreset, MESH_PRESETS } from './topology.js';
 import { resolveThing, buildThingPrototype, computeThingPlacement, thingTileFromTileData } from './thing_runtime.js';
 import {
   generatePuzzleForTier, runSolver, scoreDifficulty, getRotationalMasks,
-  mulberry32, parseSeed, rotateMaskCCW, rotateMaskCW, popcount, evaluateNetwork
+  mulberry32, parseSeed, rotateMaskCCW, rotateMaskCW, popcount, evaluateNetwork, fullMask
 } from './solver.js';
 
 export class Net3Engine {
@@ -261,8 +261,8 @@ export class Net3Engine {
       return false;
     }
 
-    const solvedArr = new Uint8Array(N);
-    for (let f = 0; f < N; f++) solvedArr[f] = solvedMasks[f] & ((1 << faceSides[f]) - 1);
+    const solvedArr = new Uint32Array(N);
+    for (let f = 0; f < N; f++) solvedArr[f] = (solvedMasks[f] & fullMask(faceSides[f])) >>> 0;
 
     const safeRoot = (rootFace >= 0 && rootFace < N) ? rootFace : 0;
     const checkTree = evaluateNetwork(this.topo, solvedArr, safeRoot);
@@ -272,7 +272,7 @@ export class Net3Engine {
 
     const solverRes = runSolver(this.topo, solvedArr, true);
     const difficulty = scoreDifficulty(N, M, solverRes);
-    const currentMasks = new Uint8Array(N);
+    const currentMasks = new Uint32Array(N);
 
     if (scramble) {
       const rng = mulberry32(parseSeed(seedLabel));
@@ -676,8 +676,8 @@ export class Net3Engine {
     this.topo = topo;
     this.startPointConfig = startPoint || null;
 
-    const solvedArr = solvedMasks instanceof Uint8Array ? solvedMasks : new Uint8Array(solvedMasks);
-    const curArr = currentMasks instanceof Uint8Array ? currentMasks : new Uint8Array(currentMasks || solvedArr);
+    const solvedArr = solvedMasks instanceof Uint32Array ? solvedMasks : new Uint32Array(solvedMasks);
+    const curArr = currentMasks instanceof Uint32Array ? currentMasks : new Uint32Array(currentMasks || solvedArr);
     const safeRoot = (rootFace >= 0 && rootFace < topo.N) ? rootFace : 0;
     const solverRes = solver || runSolver(topo, solvedArr, true);
     const diff = difficulty || scoreDifficulty(topo.N, topo.M, solverRes);
@@ -1362,8 +1362,8 @@ export class Net3Engine {
       this.onToast('Tile is locked (Shift+Click to unlock)');
       return;
     }
-    const fullMask = (1 << t.sides) - 1;
-    if (oldMask === fullMask || oldMask === 0) {
+    const full = fullMask(t.sides);
+    if (oldMask === full || oldMask === 0) {
       if (this.telemetry) this.telemetry.recordReject('I', faceId, oldMask);
       return;
     }

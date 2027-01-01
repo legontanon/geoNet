@@ -163,7 +163,8 @@ The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A
 
 ## 7. Known issues found while mapping
 - Removed: `mesh_editor.js` (dead voxel/OBJ dialog). Its builders live on in `topology.js`; the only unique feature, an OBJ paste/upload UI, is a candidate for Mesh Studio import later.
-- Masks are `Uint8Array`: cells with more than 8 sides cannot hold a mask.
+- Fixed: masks are now `Uint32Array` (`MASK_MAX_SIDES` = 32 in `solver.js`, use `fullMask(sides)`). Telemetry mask strings are fixed-width hex per cell (`mask_hex_width` = ceil(maxSides/4); 1 for triangle/quad boards, unchanged from before).
+- Levels with a `masks`/`edges` board source fire victory (and a `solved` telemetry record) on load, because `loadCustomTree` checks victory before the level runner applies the shakeup.
 - Removed: `levels/geo_180_a_preview.json` (referenced a missing factory `geo_180_a`).
 - Parallel `ds_*` and `*_deathstar` objects in several kinds look like duplicates.
 - `/api/ai/proxy` forwards to any `http(s)` URL. Safe only while the server stays on `127.0.0.1` or a private forwarded port.

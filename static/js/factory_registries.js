@@ -82,14 +82,14 @@ function buildIcoCritterMasksOnTopo(topo, variant = 'A') {
     connect(r4List[0], r5Antipode);
   }
 
-  const solvedMasks = new Uint8Array(N);
+  const solvedMasks = new Uint32Array(N);
   for (let f = 0; f < N; f++) {
     let m = 0;
     const fe = faceEdges[f];
     for (let k = 0; k < fe.length; k++) if (treeEdges[fe[k]]) m |= (1 << k);
     solvedMasks[f] = m;
   }
-  const currentMasks = new Uint8Array(solvedMasks);
+  const currentMasks = new Uint32Array(solvedMasks);
   return {
     seed: `critter_${variant.toLowerCase()}`,
     genMs: 1,

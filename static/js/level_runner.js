@@ -3,9 +3,10 @@ import * as THREE from './three.js';
 // and subscribes to /api/events for instant live-preview from a local AI.
 
 import { GFX } from './config.js';
+import { masksToString } from './telemetry.js';
 import { buildTopologyByPreset, registerCustomMesh } from './topology.js';
 import {
-  mulberry32, parseSeed, getRotationalMasks, rotateMaskCCW, evaluateNetwork
+  mulberry32, parseSeed, getRotationalMasks, rotateMaskCCW, evaluateNetwork, fullMask
 } from './solver.js';
 
 function computeBfsRings(topo, rootFace) {
@@ -35,7 +36,7 @@ function masksFromEdges(topo, edges) {
       if (other === v) treeEdges[e] = 1;
     }
   }
-  const masks = new Uint8Array(topo.N);
+  const masks = new Uint32Array(topo.N);
   for (let f = 0; f < topo.N; f++) {
     let m = 0;
     const fe = topo.faceEdges[f];
@@ -49,11 +50,11 @@ function masksFromEdges(topo, edges) {
 
 function computeShakeupMasks(topo, solvedMasks, rootFace, shakeup, fallbackSeed) {
   const N = topo.N;
-  const out = new Uint8Array(solvedMasks);
+  const out = new Uint32Array(solvedMasks);
   if (!shakeup || shakeup.strategy === 'none') return out;
 
   if (shakeup.strategy === 'exact_masks' && Array.isArray(shakeup.initMasks) && shakeup.initMasks.length === N) {
-    for (let f = 0; f < N; f++) out[f] = shakeup.initMasks[f] & ((1 << topo.faceSides[f]) - 1);
+    for (let f = 0; f < N; f++) out[f] = (shakeup.initMasks[f] & fullMask(topo.faceSides[f])) >>> 0;
     return out;
   }
 
@@ -304,9 +305,7 @@ export function loadResolvedLevel(engine, spec, telemetry = null) {
 
     // Re-sync telemetry init_masks if active
     if (telemetry && telemetry.session && telemetry.session.model) {
-      let s = '';
-      for (let i = 0; i < targetInitMasks.length; i++) s += targetInitMasks[i].toString(16);
-      telemetry.session.model.init_masks = s;
+      telemetry.session.model.init_masks = masksToString(targetInitMasks, telemetry.session.model.mask_hex_width || 1);
       telemetry.session.model.level_id = spec.id || null;
     }
 

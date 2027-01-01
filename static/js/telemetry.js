@@ -1,5 +1,7 @@
 // Schema-v3 telemetry collector with sendBeacon unload delivery and localStorage retry queue.
 
+import { fullMask } from './solver.js';
+
 const QUEUE_KEY = 'geodesic_net_telemetry_queue_v1';
 
 function makeUuid() {
@@ -12,9 +14,17 @@ function makeUuid() {
   });
 }
 
-function masksToString(arr) {
+// Fixed-width hex per cell so boards with >4-sided cells stay decodable.
+// Width is 1 for triangle/quad-only boards (same output as schema-v3 before widening).
+export function maskHexWidth(faceSides) {
+  let max = 1;
+  for (let i = 0; i < faceSides.length; i++) if (faceSides[i] > max) max = faceSides[i];
+  return Math.ceil(max / 4);
+}
+
+export function masksToString(arr, width = 1) {
   let out = '';
-  for (let i = 0; i < arr.length; i++) out += arr[i].toString(16);
+  for (let i = 0; i < arr.length; i++) out += (arr[i] >>> 0).toString(16).padStart(width, '0');
   return out;
 }
 
@@ -54,7 +64,7 @@ export class TelemetryTracker {
       const m = game.solvedMasks[f];
       const d = popcount(m);
       degHist[d] = (degHist[d] || 0) + 1;
-      const full = (1 << topo.faceSides[f]) - 1;
+      const full = fullMask(topo.faceSides[f]);
       if (m !== full && m !== 0) rotatable++;
     }
 
@@ -91,8 +101,9 @@ export class TelemetryTracker {
           lookahead_deductions: game.solver.lookahead_deductions,
           mutations: game.mutations
         },
-        solved_masks: masksToString(game.solvedMasks),
-        init_masks: masksToString(game.currentMasks)
+        mask_hex_width: maskHexWidth(topo.faceSides),
+        solved_masks: masksToString(game.solvedMasks, maskHexWidth(topo.faceSides)),
+        init_masks: masksToString(game.currentMasks, maskHexWidth(topo.faceSides))
       },
       view: {
         viewport_w: window.innerWidth,
@@ -242,7 +253,7 @@ export class TelemetryTracker {
       outcome,
       abandon_reason: abandonReason,
       ev_fmt: 'tuple:[active_ms,wall_ms,type,tile,...data] | R=rotate | H=hexFlip | LK=lock | UN=unlock | X=lockedReject | I=invariantReject | F=findUnpowered | CL=clearLocks | O=orbit | P=presence',
-      model: { ...s.model, final_masks: masksToString(game.currentMasks) },
+      model: { ...s.model, final_masks: masksToString(game.currentMasks, s.model.mask_hex_width || 1) },
       view: s.view,
       metrics: {
         ...s.metrics,
