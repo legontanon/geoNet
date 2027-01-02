@@ -166,11 +166,11 @@ The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A
 ## 7. Known issues found while mapping
 - Removed: `mesh_editor.js` (dead voxel/OBJ dialog). Its builders live on in `topology.js`; the only unique feature, an OBJ paste/upload UI, is a candidate for Mesh Studio import later.
 - Fixed: masks are now `Uint32Array` (`MASK_MAX_SIDES` = 32 in `solver.js`, use `fullMask(sides)`). Telemetry mask strings are fixed-width hex per cell (`mask_hex_width` = ceil(maxSides/4); 1 for triangle/quad boards, unchanged from before).
-- Levels with a `masks`/`edges` board source fire victory (and a `solved` telemetry record) on load, because `loadCustomTree` checks victory before the level runner applies the shakeup (`tests/e2e/telemetry.spec.mjs`, fixme).
-- The runtime only registers stored meshes picked from the Meshes menu; `index.html?mesh=<stored id>` falls back to `geo_180` (fixme in `tests/e2e/smoke.spec.mjs`).
+- Fixed: levels with a `masks`/`edges` board source fired victory (and a `solved` telemetry record) on load; the level runner now calls `loadCustomTree` with `checkVictory: false` and scrambles first.
+- Fixed: `index.html?mesh=<stored id>` fell back to `geo_180`; boot now fetches and registers stored meshes.
 - Fixed: `meshes/mesh_deathstar_dish` lacked `"format": "mesh_edit"`, so `death_star_80` failed to load and fell back to a 180-tile board.
 - Fixed: mesh delete protection ignored level factories (`meshId`, custom StartPoint marker).
-- `meshes/fantasma_copy` and `meshes/unskinned_icoplus` are open WIP meshes, allowlisted in the content tests.
+- Removed: open WIP meshes `fantasma_copy` and `unskinned_icoplus`; every stored polygon mesh must now pass `mesh_check`.
 - Removed: `levels/geo_180_a_preview.json` (referenced a missing factory `geo_180_a`).
 - Parallel `ds_*` and `*_deathstar` objects in several kinds look like duplicates.
 - `/api/ai/proxy` forwards to any `http(s)` URL. Safe only while the server stays on `127.0.0.1` or a private forwarded port.

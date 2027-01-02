@@ -15,9 +15,6 @@ LEVELS = REPO / "static" / "levels"
 TOPOLOGY_JS = REPO / "static" / "js" / "topology.js"
 REGISTRIES_JS = REPO / "static" / "js" / "factory_registries.js"
 
-# Known-incomplete meshes kept as work in progress. Remove an entry once the mesh closes
-# (the test fails if an allowlisted mesh starts passing, so the list can't go stale).
-WIP_MESHES = {"fantasma_copy", "unskinned_icoplus"}
 SUPPORTED_MESH_FORMATS = {"polygons", "voxels", "mesh_edit"}
 
 
@@ -134,10 +131,7 @@ class ContentTests(unittest.TestCase):
                 continue
             with self.subTest(mesh=mid):
                 rep = mesh_check.check(mesh)
-                if mid in WIP_MESHES:
-                    self.assertFalse(rep["ok"], f"{mid} now passes; drop it from WIP_MESHES")
-                else:
-                    self.assertTrue(rep["ok"], {k: v for k, v in rep.items() if k != "sides"})
+                self.assertTrue(rep["ok"], {k: v for k, v in rep.items() if k != "sides"})
 
     def test_named_sets_index_valid_vertices(self):
         for mid, mesh in self.store["meshes"].items():

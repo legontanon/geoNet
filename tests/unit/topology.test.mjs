@@ -11,7 +11,6 @@ import { findHexFlipVertices } from '../../static/js/net3_hex.js';
 
 const REPO = new URL('../../', import.meta.url);
 const MESH_DIR = new URL('static/levels/meshes/', REPO);
-const WIP_MESHES = new Set(['fantasma_copy', 'unskinned_icoplus']); // keep in sync with tests/py/test_content.py
 
 const BUILTIN_PRESETS = Object.entries(MESH_PRESETS); // registerCustomMesh adds to MESH_PRESETS
 const storedMeshes = readdirSync(MESH_DIR).filter(f => f.endsWith('.json'))
@@ -62,7 +61,7 @@ for (const spec of storedMeshes) {
     assert.ok(topo.N > 0);
     assertEdgeTables(topo);
     if (spec.format === 'polygons') assert.equal(topo.N, pyTiles[spec.id], 'JS and mesh_check agree on tiles');
-    if (!WIP_MESHES.has(spec.id)) assert.ok(validateMeshTopology(topo).connected, 'connected');
+    assert.ok(validateMeshTopology(topo).connected, 'connected');
   });
 }
 

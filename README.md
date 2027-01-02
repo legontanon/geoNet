@@ -45,7 +45,7 @@ npm run test:py       # Python: content references, mesh checks, HTTP API (tests
 npm run test:e2e      # Playwright: pages, levels, Mesh Studio undo/renewal, AI chat (tests/e2e)
 ```
 
-Tests that need the server run it from a temporary copy of the app (`tests/support/server_copy.py`), so they never write into `static/levels`. Known bugs are kept as `test.fixme` until fixed.
+Tests that need the server run it from a temporary copy of the app (`tests/support/server_copy.py`), so they never write into `static/levels`. Mark a known, unfixed bug with `test.fixme` rather than deleting its test.
 
 ---
 
