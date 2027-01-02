@@ -85,7 +85,7 @@ export function mountGraftPanel(host) {
   const el = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; };
   const win = el(`<div style="position:fixed;left:12px;bottom:12px;z-index:9000;width:300px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:10px;font:12px sans-serif">
     <div id="gh" style="padding:6px 10px;cursor:pointer">⧉ Graft from mesh ▸</div>
-    <div id="gb" hidden style="padding:0 8px 8px;display:grid;gap:6px">
+    <div id="gb" style="padding:0 8px 8px;display:none;gap:6px">
       <select id="gm"></select><canvas width="284" height="220" style="background:#020617;touch-action:none"></canvas>
       <select id="gs"></select>
       <label>Take from donor <select id="gt"><option>smaller</option><option>larger</option></select> side</label>
@@ -95,7 +95,10 @@ export function mountGraftPanel(host) {
   document.body.appendChild(win);
   const $ = (s) => win.querySelector(s), cv = $('canvas'), g = cv.getContext('2d');
   for (const s of win.querySelectorAll('select')) Object.assign(s.style, { background: '#1e293b', color: '#e2e8f0' });
-  let donor = null, yaw = 0.6, pitch = 0.4, drag = null;
+  let donor = null, yaw = 0.6, pitch = 0.4, drag = null, space = false, panX = 0, panY = 0;
+  window.addEventListener('keydown', (e) => { if (e.code === 'Space') space = true; }, true);
+  window.addEventListener('keyup', (e) => { if (e.code === 'Space') space = false; }, true);
+  window.addEventListener('blur', () => { space = false; });
   const say = (m) => { $('#gmsg').textContent = m; };
   const ring = () => donor?.namedSets?.[$('#gs').value] || [];
   const json = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
@@ -107,7 +110,7 @@ export function mountGraftPanel(host) {
     const R = Math.max(...donor.vertices.map((p) => Math.hypot(...sub(p, c)))) || 1;
     const P = donor.vertices.map((p) => {
       const [x, y, z] = sub(p, c), x1 = x * Math.cos(yaw) + z * Math.sin(yaw), z1 = z * Math.cos(yaw) - x * Math.sin(yaw);
-      return [142 + x1 / R * 100, 110 - (y * Math.cos(pitch) - z1 * Math.sin(pitch)) / R * 100, y * Math.sin(pitch) + z1 * Math.cos(pitch)];
+      return [panX + 142 + x1 / R * 100, panY + 110 - (y * Math.cos(pitch) - z1 * Math.sin(pitch)) / R * 100, y * Math.sin(pitch) + z1 * Math.cos(pitch)];
     });
     const depth = (f) => f.reduce((s, v) => s + P[v][2], 0) / f.length;
     g.strokeStyle = '#64748b'; g.fillStyle = '#1e3a5f';
@@ -126,15 +129,41 @@ export function mountGraftPanel(host) {
     draw();
   }
   const run = (fn) => async () => { try { await fn(); } catch (e) { say(e.message); } };
-  $('#gh').onclick = run(async () => {
-    $('#gb').hidden = !$('#gb').hidden;
-    $('#gh').textContent = `⧉ Graft from mesh ${$('#gb').hidden ? '▸' : '▾'}`;
-    if ($('#gb').hidden) return;
-    const keep = $('#gm').value, list = (await json('/api/meshes')).meshes;
+  let open = false, moved = false, grab = null;
+  async function refresh() { // rebuild menus, keeping the current choices
+    const mesh = $('#gm').value, set = $('#gs').value, list = (await json('/api/meshes')).meshes;
     $('#gm').replaceChildren(...list.map((m) => new Option(m.title || m.id, m.id)));
-    if (list.some((m) => m.id === keep)) $('#gm').value = keep;
-    if (list.length) await load();
+    if (list.some((m) => m.id === mesh)) $('#gm').value = mesh;
+    if (!list.length) { donor = null; $('#gs').replaceChildren(); draw(); return; }
+    await load();
+    if (donor.namedSets?.[set]) { $('#gs').value = set; draw(); }
+  }
+  const head = $('#gh');
+  head.style.touchAction = 'none';
+  head.onpointerdown = (e) => {
+    const r = win.getBoundingClientRect();
+    grab = { x: e.clientX, y: e.clientY, l: r.left, t: r.top }; moved = false;
+    head.setPointerCapture(e.pointerId);
+  };
+  head.onpointermove = (e) => {
+    if (!grab) return;
+    const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = true;
+    Object.assign(win.style, { bottom: 'auto', left: `${Math.max(0, Math.min(innerWidth - 80, grab.l + dx))}px`,
+      top: `${Math.max(0, Math.min(innerHeight - 30, grab.t + dy))}px` });
+  };
+  head.onpointerup = run(async () => {
+    grab = null;
+    if (moved) return;
+    open = !open;
+    $('#gb').style.display = open ? 'grid' : 'none';
+    head.textContent = `⧉ Graft from mesh ${open ? '▾' : '▸'}`;
+    const r = win.getBoundingClientRect(); // keep an expanded panel on screen
+    if (r.bottom > innerHeight) win.style.top = `${Math.max(0, innerHeight - r.height)}px`;
+    if (open) await refresh();
   });
+  window.addEventListener('net3:mesh-updated', run(async () => { if (open) await refresh(); }));
   $('#gm').onchange = run(load);
   $('#gs').onchange = draw;
   $('#go').onclick = run(() => {
@@ -145,5 +174,5 @@ export function mountGraftPanel(host) {
   });
   cv.onpointerdown = (e) => { drag = e; cv.setPointerCapture(e.pointerId); };
   cv.onpointerup = () => { drag = null; };
-  cv.onpointermove = (e) => { if (!drag) return; yaw += (e.clientX - drag.clientX) / 80; pitch += (e.clientY - drag.clientY) / 80; drag = e; draw(); };
+  cv.onpointermove = (e) => { if (!drag) return; const dx = e.clientX - drag.clientX, dy = e.clientY - drag.clientY; if (space) { panX += dx; panY += dy; } else { yaw += dx / 80; pitch += dy / 80; } drag = e; draw(); };
 }

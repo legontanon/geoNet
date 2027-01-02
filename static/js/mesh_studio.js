@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import * as THREE from './three.js';
 import { LEGACY_LIGHT_SCALE as LS, applyLegacyOutput } from './three.js';
+=======
+import { watchLibrary } from './live_lists.js';
+>>>>>>> dfab4d2 (Local bugfixes before refactor)
 import { mountGraftPanel } from './mesh_graft.js';
 // Net3 Detached Mesh Studio
 // Displays vertex Nodes (spheres), edge Links (pipes), and transparentish Polygons.
@@ -182,7 +186,7 @@ function initThree() {
 
   const w = container.clientWidth || window.innerWidth;
   const h = container.clientHeight || window.innerHeight;
-  camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 100);
+  camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 1000);
   camera.position.set(0, 0, targetZoom);
 
   renderer = new THREE.WebGLRenderer({
@@ -1467,7 +1471,7 @@ function bindViewportEvents() {
 
   dom.addEventListener('wheel', e => {
     e.preventDefault();
-    targetZoom = Math.max(2.0, Math.min(14.0, targetZoom + e.deltaY * 0.0045));
+    targetZoom = Math.max(2.0, Math.min(300, targetZoom * Math.exp(e.deltaY * 0.0009)));
     requestRender();
   }, { passive: false });
 
@@ -4678,4 +4682,75 @@ mountGraftPanel({
     redrawSkin({ silent: true });
     syncDocHeader();
   }
+});
+
+// --- Live menus ---
+watchLibrary(async () => {
+  window.dispatchEvent(new Event('net3:mesh-updated')); // graft panel
+  for (const [modal, search, show] of [['modal-open', 'open-search', showOpenModal],
+    ['modal-new-from', 'newfrom-search', showNewFromExistingModal]]) {
+    if (document.getElementById(modal).classList.contains('hidden')) continue;
+    const box = document.getElementById(search), typed = box.value;
+    await show();
+    box.value = typed;
+    box.dispatchEvent(new Event('input'));
+  }
+});
+
+// --- Space+drag pan (Alt+Space stays A<->B swap) ---
+{
+  let held = false, last = null;
+  const typing = t => t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable);
+  const cursor = c => { if (renderer) renderer.domElement.style.cursor = c; };
+  const release = () => { held = false; last = null; cursor(''); };
+  window.addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.altKey || typing(e.target)) return;
+    e.preventDefault();
+    document.activeElement?.blur(); // don't let Space press a focused button
+    held = true;
+    cursor('grab');
+  }, true);
+  window.addEventListener('keyup', e => { if (e.code === 'Space') { if (held) e.preventDefault(); release(); } }, true);
+  window.addEventListener('blur', release);
+  window.addEventListener('pointerdown', e => {
+    if (!held || e.button !== 0 || e.target !== renderer?.domElement) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    last = e;
+    cursor('grabbing');
+  }, true);
+  window.addEventListener('pointermove', e => {
+    if (!last) return;
+    e.stopImmediatePropagation();
+    const k = 2 * camera.position.z * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.clientHeight;
+    camera.position.x -= (e.clientX - last.clientX) * k;
+    camera.position.y += (e.clientY - last.clientY) * k;
+    last = e;
+    requestRender();
+  }, true);
+  window.addEventListener('pointerup', e => {
+    if (!last) return;
+    e.stopImmediatePropagation();
+    last = null;
+    cursor(held ? 'grab' : '');
+  }, true);
+  window.addEventListener('dblclick', e => { // Space + double-click recentres
+    if (!held || e.target !== renderer?.domElement) return;
+    camera.position.x = camera.position.y = 0;
+    requestRender();
+  }, true);
+}
+
+// --- F: fit the whole mesh in view ---
+window.addEventListener('keydown', e => {
+  const t = e.target;
+  if (e.code !== 'KeyF' || e.ctrlKey || e.metaKey || e.altKey || !camera) return;
+  if (t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable)) return;
+  if (!doc.vertices.length) return;
+  const radius = Math.max(...doc.vertices.map(v => v.length())) * MESH_SCALE; // about the rotation centre
+  const half = camera.fov * Math.PI / 360;
+  const narrow = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
+  targetZoom = Math.max(2.0, Math.min(300, 1.08 * radius / Math.sin(narrow)));
+  camera.position.x = camera.position.y = 0;
+  requestRender();
 });

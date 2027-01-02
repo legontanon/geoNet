@@ -798,6 +798,35 @@ def write_object(kind, obj_id, body):
     return saved
 
 
+_do_get, _log_message = GeodesicHandler.do_GET, GeodesicHandler.log_message
+
+
+def _get_with_revision(self):
+    if self.path.split("?")[0] != "/api/revision":
+        return _do_get(self)
+    stamp = []
+    for p in sorted(LEVELS_DIR.rglob("*.json")):
+        try:
+            s = p.stat()
+            stamp.append((str(p), s.st_mtime_ns, s.st_size))
+        except OSError:
+            pass
+    body = ('{"rev": "%x"}' % (hash(tuple(stamp)) & 0xffffffffffff)).encode()
+    self.send_response(200)
+    self.send_header("Content-Type", "application/json")
+    self.send_header("Content-Length", str(len(body)))
+    self.end_headers()
+    self.wfile.write(body)
+
+
+def _quiet_log(self, fmt, *args):
+    if "/api/revision" not in str(args[:1]):
+        _log_message(self, fmt, *args)
+
+
+GeodesicHandler.do_GET, GeodesicHandler.log_message = _get_with_revision, _quiet_log
+
+
 def main():
     parser = argparse.ArgumentParser(description="Net3 server, telemetry collector, and AI level API")
     parser.add_argument("--host", default="127.0.0.1")

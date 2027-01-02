@@ -1,3 +1,4 @@
+import { runMeshCode } from './js_sandbox.js';
 import { buildTopologyByPreset, registerCustomMesh, introspectTopology } from './topology.js';
 import { findHexFlipVertices } from './net3_hex.js';
 
@@ -122,6 +123,9 @@ function extractActions(text) {
       else if (parsed && typeof parsed === 'object') actions.push(parsed);
     } catch (_) {}
   }
+  for (const b of text.matchAll(/```net3-js[ \t]+id=([\w-]+)[^\n]*\n([\s\S]*?)```/g)) {
+    actions.push({ op: 'run_js', id: b[1], code: b[2] });
+  }
   return actions;
 }
 
@@ -131,6 +135,19 @@ async function executeNet3Action(action) {
   const kind = action.kind;
   const id = action.id;
   const data = action.data || action.payload || {};
+
+  if (op === 'run_js') {
+    const url = `/api/objects/meshes/${encodeURIComponent(id)}`;
+    const old = await fetch(url);
+    const prev = old.ok ? await old.json() : null;
+    if (prev && (prev.mesh || prev.object || prev).generator !== 'js') {
+      throw new Error(`mesh "${id}" already exists and was not made by code; pick another id`);
+    }
+    const mesh = await runMeshCode(action.code);
+    const saved = await executeNet3Action({ op: 'put_object', kind: 'meshes', id,
+      data: { id, title: id, format: 'polygons', generator: 'js', ...mesh } });
+    return { ok: saved?.ok !== false, id, tiles: mesh.faces.length, check: saved?.check || saved?.object?.check };
+  }
 
   if (op === 'inspect_mesh') {
     const mid = action.meshId || id || 'geo_180';
@@ -790,6 +807,7 @@ export function mountAiChat(opts = {}) {
 
   function render() {
     const chat = getActiveChat();
+    stamp(chat);
     elChatTitle.textContent = chat.title;
     elThink.value = chat.thinking || '';
     elLevelBadge.textContent = `level: ${activeLevelId}`;
@@ -822,6 +840,11 @@ export function mountAiChat(opts = {}) {
       const div = document.createElement('div');
       div.className = `n3c-msg ${msg.role}`;
       div.innerHTML = formatMessageHtml(msg.content);
+      if (msg.depth) { // one line per delegation level
+        div.style.paddingLeft = `${msg.depth * 6 + 8}px`;
+        div.style.backgroundImage = Array.from({ length: msg.depth },
+          (_, i) => `linear-gradient(#38bdf8,#38bdf8) ${i * 6}px 0/2px 100% no-repeat`).join(',');
+      }
 
       let box = null;
       if (msg.role === 'tool') {
@@ -845,7 +868,7 @@ export function mountAiChat(opts = {}) {
           btn.textContent = `▶ ${act.op}${act.id ? ` (${act.id})` : ''}`;
           const run = async () => {
             try {
-              const customRes = executeCustomAction ? await executeCustomAction(act) : null;
+              const customRes = act.op === 'delegate' ? delegate(act) : executeCustomAction ? await executeCustomAction(act) : null;
               const res = customRes !== null ? customRes : await executeNet3Action(act);
               chat.messages.push({ role: 'tool', src: mi, act: idx, content: `[${act.op} #${idx + 1}] ${JSON.stringify(res)}` });
             } catch (e) {
@@ -928,11 +951,25 @@ export function mountAiChat(opts = {}) {
 
     sysParts.push('To create a mesh from scratch, put_object kind "meshes" with data '
       + '{"format":"polygons","title":"...","vertices":[[x,y,z],...],"faces":[[i,j,k],...]} (0-based indices).');
+    sysParts.push('To BUILD a mesh, do not compute coordinates by hand. Write JavaScript in a fence '
+      + 'that starts with ```net3-js id=my_mesh and ends with ```. It is a function body with THREE (r128), '
+      + 'math (mathjs) and loft(rings) in scope, and must return {vertices, faces} or a THREE geometry. '
+      + 'For organic shapes use loft: rings of [x,y,z] points, all the same length, placed along a spine; '
+      + 'it returns a closed mesh. Keep the radius near 1 and the face count in the requested range. '
+      + 'Think briefly, write the code, and let it do the arithmetic.');
+    if (stack.length < MAX_DEPTH) {
+      sysParts.push('Do not manage or worry about context size. To hand off a sub-task to a fresh SubChat, emit one '
+        + 'net3-action {"op":"delegate","task":"..."}. The SubChat sees only the task text, so include every detail. '
+        + 'Its final reply comes back to you as the delegate result.');
+    }
+    if (stack.length) sysParts.push('You are a SubChat. Do the task, then reply with a short report and no actions.');
     const out = [{ role: 'system', content: sysParts.join('\n\n') }];
-    const recent = chat.messages.slice(-settings.maxHistory);
+    const recent = chat.messages.filter(m => m.sid === top()?.sid).slice(-settings.maxHistory);
     for (const m of recent) {
       if (m.role === 'user' || m.role === 'assistant') {
         out.push({ role: m.role, content: m.content });
+      } else if (m.role === 'error' && m.content.startsWith('Action ')) {
+        out.push({ role: 'user', content: `Net3 API Tool Error:\n${m.content}` });
       } else if (m.role === 'tool') {
         out.push({ role: 'user', content: `Net3 API Tool Result:\n${m.content}` });
       }
@@ -1083,26 +1120,79 @@ export function mountAiChat(opts = {}) {
     return data;
   }
 
+  let followUp = false, rounds = 0;
+
+  // --- SubChat delegation ---
+  const MAX_DEPTH = 3, MAX_SUBCHATS = 8;
+  let stack = [], pendingTask = null, spawned = 0;
+  const top = () => stack[stack.length - 1];
+
+  function stamp(chat) { // tag messages added while a subchat is running
+    const f = top();
+    if (!f || f.chat !== chat) return;
+    for (const m of chat.messages.slice(f.start)) {
+      if (m.sid === undefined) { m.sid = f.sid; m.depth = stack.length; }
+    }
+  }
+
+  function nextStep(chat) { // after a turn: enter a new subchat, or report back and leave one
+    stamp(chat);
+    if (abortCtrl.signal.aborted) return;
+    if (pendingTask) {
+      const task = pendingTask;
+      pendingTask = null;
+      stack.push({ chat, sid: `s${Date.now()}`, start: chat.messages.length, rounds });
+      chat.messages.push({ role: 'user', content: task });
+      spawned++;
+      rounds = -1;
+      followUp = true;
+    } else if (stack.length && !followUp) {
+      const f = top();
+      const last = chat.messages.filter(m => m.sid === f.sid && m.role === 'assistant').pop();
+      stack.pop();
+      chat.messages.push({ role: 'tool', content: `[delegate result] ${last ? last.content : '(no reply)'}` });
+      stamp(chat);
+      rounds = f.rounds - 1; // delegating does not use up the parent's follow-ups
+      followUp = true;
+    }
+    stamp(chat);
+    saveJson(CHATS_KEY, chatsByLevel);
+    render();
+  }
+
+  function delegate(action) {
+    if (!action.task) throw new Error('delegate needs a "task" string');
+    if (stack.length >= MAX_DEPTH) throw new Error('maximum subchat depth reached; do this task yourself');
+    if (spawned >= MAX_SUBCHATS) throw new Error('subchat budget used up; finish with what you have');
+    if (pendingTask) throw new Error('only one delegate per reply; send the next one after this reports back');
+    pendingTask = String(action.task);
+    return { ok: true, started: true };
+  }
+
   async function sendMessage() {
     if (busy) {
       aiLog('sendMessage:abort_clicked');
       if (abortCtrl) abortCtrl.abort();
       return;
     }
-    const text = elInput.value.trim();
-    if (!text) return;
+    const auto = followUp;
+    followUp = false;
+    const text = auto ? '' : elInput.value.trim();
+    if (!auto && !text) return;
+    rounds = auto ? rounds + 1 : 0;
+    if (!auto) { stack = []; pendingTask = null; spawned = 0; }
 
     const chat = getActiveChat();
     aiLog('sendMessage:start', { levelId: activeLevelId, chatId: chat.id, text });
 
-    if (chat.messages.length === 0) {
+    if (!auto && chat.messages.length === 0) {
       chat.title = text.length > 32 ? text.slice(0, 32) + '…' : text;
     }
-    chat.messages.push({ role: 'user', content: text });
+    if (!auto) chat.messages.push({ role: 'user', content: text });
     chat.updatedAt = Date.now();
     saveJson(CHATS_KEY, chatsByLevel);
 
-    elInput.value = '';
+    if (!auto) elInput.value = ''; // keep what is being typed during a follow-up
     busy = true;
     elSend.textContent = 'Stop';
     abortCtrl = new AbortController();
@@ -1151,7 +1241,7 @@ ${JSON.stringify(data, null, 2).slice(0, 800)}
           const act = actions[idx];
           aiLog(`sendMessage:step5_run_action[${idx}]`, act);
           try {
-          const customRes = executeCustomAction ? await executeCustomAction(act) : null;
+          const customRes = act.op === 'delegate' ? delegate(act) : executeCustomAction ? await executeCustomAction(act) : null;
           const res = customRes !== null ? customRes : await executeNet3Action(act);
             aiLog(`sendMessage:step5_action_result[${idx}]`, res);
             chat.messages.push({ role: 'tool', src, act: idx, content: `[${act.op}] ${JSON.stringify(res)}` });
@@ -1162,6 +1252,8 @@ ${JSON.stringify(data, null, 2).slice(0, 800)}
         }
       }
       saveJson(CHATS_KEY, chatsByLevel);
+      followUp = settings.autoRunActions && actions.length > 0 && rounds < 4 && !abortCtrl.signal.aborted;
+      nextStep(chat);
       aiLog('sendMessage:step6_complete');
     } catch (err) {
       aiLog('sendMessage:caught_error', { name: err.name, message: err.message, stack: err.stack });
@@ -1175,6 +1267,7 @@ ${JSON.stringify(data, null, 2).slice(0, 800)}
       elSend.textContent = 'Send';
       render();
       aiLog('sendMessage:finally_done');
+      if (followUp) setTimeout(() => { if (getActiveChat() === chat && !busy) sendMessage(); else followUp = false; }, 0);
     }
   }
 

@@ -414,3 +414,6 @@ document.querySelectorAll('th.sortable').forEach(th => {
 });
 
 loadFromServer();
+
+// --- Live run list ---
+window.addEventListener('focus', () => { if (!isLocalMode) loadFromServer(); });

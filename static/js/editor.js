@@ -1,3 +1,4 @@
+import { watchLibrary } from './live_lists.js';
 // Net3 LevelFactoryEditor — authors, verifies, saves, and runs LevelFactory specs.
 import { Net3Engine } from './engine.js';
 import {
@@ -757,3 +758,11 @@ if (document.readyState !== 'loading') {
 } else {
   document.addEventListener('DOMContentLoaded', boot, { once: true });
 }
+
+// --- Live menus ---
+watchLibrary(async () => {
+  window.dispatchEvent(new Event('net3:mesh-updated')); // mesh and marker menus
+  await refreshObjectRefCaches();
+  await refreshFactoryList(elLfSelect.value);
+  await refreshGameFieldSelect(factorySpec.meshId, elGameField.value); // named sets
+});
