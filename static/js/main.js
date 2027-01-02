@@ -3,6 +3,7 @@ import { Net3Engine } from './engine.js';
 import { TelemetryTracker } from './telemetry.js';
 import { loadResolvedLevel, playEndAnimation, connectLivePreview } from './level_runner.js';
 import { mountAiChat } from './ai_chat.js';
+import { MESH_PRESETS, registerCustomMesh } from './topology.js';
 
 const elTitle = document.getElementById('level-title');
 const elPowered = document.getElementById('stat-powered');
@@ -120,6 +121,16 @@ async function boot() {
       return;
     } catch (err) {
       showToast(`Failed to load level ${initLevelId}: ${err.message}`);
+    }
+  }
+
+  if (!MESH_PRESETS[initMesh]) {
+    try {
+      const resp = await fetch(`/api/meshes/${encodeURIComponent(initMesh)}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      registerCustomMesh(await resp.json());
+    } catch (err) {
+      showToast(`Failed to load mesh ${initMesh}: ${err.message}`);
     }
   }
 

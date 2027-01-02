@@ -260,6 +260,7 @@ export function loadResolvedLevel(engine, spec, telemetry = null) {
       scramble: false,
       seedLabel: board.id || 'masks',
       abandonReason: 'level_load',
+      checkVictory: false,
     });
   } else if (src.type === 'edges' && Array.isArray(src.edges)) {
     const tmpTopo = buildTopologyByPreset(meshId);
@@ -271,6 +272,7 @@ export function loadResolvedLevel(engine, spec, telemetry = null) {
       scramble: false,
       seedLabel: board.id || 'edges',
       abandonReason: 'level_load',
+      checkVictory: false,
     });
   } else {
     engine.loadLevel({

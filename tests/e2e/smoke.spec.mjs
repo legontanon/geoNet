@@ -44,10 +44,11 @@ for (const levelId of LEVEL_IDS) {
   });
 }
 
-// The runtime only registers stored meshes picked from the Meshes menu; ?mesh=<stored id> falls back to geo_180.
-test.fixme('runtime ?mesh= accepts a stored mesh', async ({ page }) => {
+test('runtime ?mesh= accepts a stored mesh', async ({ page }) => {
+  const problems = watchPage(page);
   await page.goto('/index.html?mesh=star_80&seed=smoke');
   await waitForBoard(page, tileCount('star_80'));
+  expect(problems).toEqual([]);
 });
 
 test('clicking a tile counts as a move', async ({ page }) => {

@@ -244,7 +244,7 @@ export class Net3Engine {
     }
   }
 
-  loadCustomTree({ meshId = 'ico_20', solvedMasks, rootFace = 0, scramble = true, seedLabel = 'custom', abandonReason = 'custom_tree' } = {}) {
+  loadCustomTree({ meshId = 'ico_20', solvedMasks, rootFace = 0, scramble = true, seedLabel = 'custom', abandonReason = 'custom_tree', checkVictory = true } = {}) {
     if (this.telemetry && this.game && !this.victoryShown) {
       this.telemetry.finish('abandoned', abandonReason, this.game, false);
     }
@@ -330,7 +330,8 @@ export class Net3Engine {
       matched: true,
       attempts: 1
     });
-    this._checkVictory(res);
+    // Callers that scramble afterwards (level shakeups) pass checkVictory: false.
+    if (checkVictory) this._checkVictory(res);
     return true;
   }
 

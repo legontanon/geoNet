@@ -4,10 +4,9 @@ import { buildTopologyByPreset } from '../../static/js/topology.js';
 import { generateUniquePuzzle } from '../../static/js/solver.js';
 import { waitForBoard } from './helpers.mjs';
 
-// Levels whose board is stored as solved masks (factory output) go through engine.loadCustomTree,
-// which checks for victory before the level's shakeup scrambles the board, so every load is
-// logged as an instant "solved" run.
-test.fixme('loading a masks level does not log a solved run', async ({ page, request }) => {
+// Masks boards (factory output) load solved and are only scrambled by the level's shakeup,
+// so the engine must not check for victory in between.
+test('loading a masks level does not log a solved run', async ({ page, request }) => {
   const { solvedMasks, rootFace } = generateUniquePuzzle(buildTopologyByPreset('ico_20'), { seed: 'tele' });
   const put = await request.put('/api/objects/levels/zz_masks_level', {
     data: {
