@@ -2,7 +2,7 @@
 
 Net3 is becoming a **generic cell-based game engine**, with Net3 (rotate tiles to power a spanning tree) as its first game. Net3 must stay playable at every step. The long-term target is a framework capable of MUSH-style, D&D-like games.
 
-This document maps what exists today, labels each part as **engine**, **game** or **tool**, and lists the seams to cut. It describes code as of commit `b175c9b`.
+This document maps what exists today, labels each part as **engine**, **game** or **tool**, and lists the seams to cut. It describes code as of commit `b86c5c3`.
 
 ## 1. Target layers
 
@@ -41,30 +41,30 @@ JS lives in [static/js/](static/js/). "Layer" is where the module belongs; "Coup
 
 | Module | Lines | Layer | Role | Coupling / notes |
 |---|---:|---|---|---|
-| [topology.js](static/js/topology.js) | 1070 | engine | Mesh presets, polygon→cell-graph builder, custom-mesh registry, face selectors, declarative edits, validation, introspection | Builder is purely geometric (hex-flip detection moved to `net3_hex.js`). Header still says "Net3 topology". Depends on global `THREE` for vectors. |
-| [config.js](static/js/config.js) | 114 | engine + game | `GFX` render/camera/light settings and the colour palette | Palette and geometry keys are Net3 pieces (`pipePowered`, `puck…`). |
+| [topology.js](static/js/topology.js) | 1059 | engine | Mesh presets, polygon→cell-graph builder, custom-mesh registry, face selectors, declarative edits, validation, introspection | Builder is purely geometric (hex-flip detection moved to `net3_hex.js`). Header still says "Net3 topology". Uses Three only for vector math. |
+| [config.js](static/js/config.js) | 115 | engine + game | `GFX` render/camera/light settings and the colour palette | Palette and geometry keys are Net3 pieces (`pipePowered`, `puck…`). |
 | [net3_hex.js](static/js/net3_hex.js) | 17 | game | `findHexFlipVertices`: degree-6 all-triangle vertices for the hex-flip move | Used by `engine.js` and `ai_chat.js` (`hexCapCount`). |
-| [engine.js](static/js/engine.js) | 1648 | **mixed** | `Net3Engine`: Three.js scene, camera, orbit, picking, render-on-demand **and** Net3 state, rules, piece visuals, timers, telemetry hooks | The main seam; see §6.1. |
-| [solver.js](static/js/solver.js) | 676 | game | Seeds/RNG, mask rotation, tree generation, DSU solver, difficulty, `evaluateNetwork` | `mulberry32`/`parseSeed`/`formatSeed` are generic utilities. |
+| [engine.js](static/js/engine.js) | 1655 | **mixed** | `Net3Engine`: Three.js scene, camera, orbit, picking, render-on-demand **and** Net3 state, rules, piece visuals, timers, telemetry hooks | The main seam; see §6.1. |
+| [solver.js](static/js/solver.js) | 681 | game | Seeds/RNG, mask rotation, tree generation, DSU solver, difficulty, `evaluateNetwork` | `mulberry32`/`parseSeed`/`formatSeed` are generic utilities. |
 | [factory_registries.js](static/js/factory_registries.js) | 315 | game (engine pattern) | Tree generators, verifiers, runtimes, markers; each entry has `paramSchema` | The `paramSchema` registry pattern is the generic part worth promoting. |
-| [level_factory.js](static/js/level_factory.js) | 258 | game | Factory spec → playable level (mesh + NamedSet gameField → generator → verifier → runtime) | `extractGameFieldTopology` is generic (sub-graph from a NamedSet). |
-| [level_runner.js](static/js/level_runner.js) | 338 | mixed | Applies a resolved `net3_level_v2`: theme, board, shakeup, dive/end animations, SSE live preview | Camera animations are generic; `unscramble_reveal` and `power_wave` are Net3. |
-| [thing_runtime.js](static/js/thing_runtime.js) | 390 | engine | Resolve and place Things (mesh + palette + materials) on cells | Only used for StartPoint markers today. |
-| [telemetry.js](static/js/telemetry.js) | 293 | mixed | Attempt/event recording, offline queue, delivery | Event vocabulary is Net3 (`recordRotate`, `recordHexFlip`). |
-| [main.js](static/js/main.js) | 147 | game entry | Runtime page (`index.html`): URL params, HUD, level boot | — |
+| [level_factory.js](static/js/level_factory.js) | 259 | game | Factory spec → playable level (mesh + NamedSet gameField → generator → verifier → runtime) | `extractGameFieldTopology` is generic (sub-graph from a NamedSet). |
+| [level_runner.js](static/js/level_runner.js) | 340 | mixed | Applies a resolved `net3_level_v2`: theme, board, shakeup, dive/end animations, SSE live preview | Camera animations are generic; `unscramble_reveal` and `power_wave` are Net3. |
+| [thing_runtime.js](static/js/thing_runtime.js) | 391 | engine | Resolve and place Things (mesh + palette + materials) on cells | Only used for StartPoint markers today. |
+| [telemetry.js](static/js/telemetry.js) | 304 | mixed | Attempt/event recording, offline queue, delivery | Event vocabulary is Net3 (`recordRotate`, `recordHexFlip`). |
+| [main.js](static/js/main.js) | 158 | game entry | Runtime page (`index.html`): URL params, HUD, level boot | — |
 | [editor.js](static/js/editor.js) | 759 | tool | LevelFactoryEditor page | — |
-| [mesh_studio.js](static/js/mesh_studio.js) | 4578 | tool | Mesh Studio page: A/B selection, ~25 geometry ops, snapshot undo/redo, save/load, AI adapter | Geometry ops are generic but entangled with UI state; see §6.4. |
+| [mesh_studio.js](static/js/mesh_studio.js) | 4681 | tool | Mesh Studio page: A/B selection, ~25 geometry ops, snapshot undo/redo, save/load, AI adapter | Geometry ops are generic but entangled with UI state; see §6.4. |
 | [mesh_graft.js](static/js/mesh_graft.js) | 149 | tool | Graft algorithm + panel, used by Mesh Studio | — |
 | [meshes_menu.js](static/js/meshes_menu.js) | 474 | tool | Mesh browser inside the LevelFactoryEditor | — |
-| [thing_studio.js](static/js/thing_studio.js) | 1163 | tool | Things Studio page | Own Three.js viewport (duplicated). |
-| [ai_chat.js](static/js/ai_chat.js) | 1206 | tool | Shared chat window, streaming, action protocol, per-page adapters | Prompt and generic actions are Net3-flavoured. |
+| [thing_studio.js](static/js/thing_studio.js) | 1166 | tool | Things Studio page | Own Three.js viewport (duplicated). |
+| [ai_chat.js](static/js/ai_chat.js) | 1210 | tool | Shared chat window, streaming, action protocol, per-page adapters | Prompt and generic actions are Net3-flavoured. |
 | [telemetry_view.js](static/js/telemetry_view.js) | 416 | tool | Telemetry dashboard | Uses `scoreDifficulty`. |
 
 Python (stdlib only):
 
 | File | Lines | Layer | Role |
 |---|---:|---|---|
-| [server.py](server.py) | 816 | engine (with Net3 kind list) | Static files, object store `/api/objects/{kind}/{id}`, `/api/meshes`, level resolution (`extends`, slots), SSE previews, telemetry JSONL, AI proxy |
+| [server.py](server.py) | 827 | engine (with Net3 kind list) | Static files, object store `/api/objects/{kind}/{id}`, `/api/meshes`, level resolution (`extends`, slots), SSE previews, telemetry JSONL, AI proxy |
 | [mesh_introspect.py](mesh_introspect.py) | 295 | engine | Server-side introspection for the AI; **re-implements** 9 presets in Python |
 | [mesh_check.py](mesh_check.py) | 55 | engine | Polygon-mesh validator (CLI + used by server) |
 | [ghost_mesh.py](ghost_mesh.py), [torus_mesh.py](torus_mesh.py) | — | tool | One-shot parametric mesh generators |
@@ -172,6 +172,7 @@ The server's kind list, level slots and `net3_level_v2` resolution are Net3's. A
 - Fixed: mesh delete protection ignored level factories (`meshId`, custom StartPoint marker).
 - Removed: open WIP meshes `fantasma_copy` and `unskinned_icoplus`; every stored polygon mesh must now pass `mesh_check`.
 - Removed: `levels/geo_180_a_preview.json` (referenced a missing factory `geo_180_a`).
+- Three factory previews (`levels/*_preview.json`) are committed although `.gitignore` excludes that pattern; the tests treat them as generated and skip them. Decide: commit them as real levels (rename) or untrack them.
 - Parallel `ds_*` and `*_deathstar` objects in several kinds look like duplicates.
 - `/api/ai/proxy` forwards to any `http(s)` URL. Safe only while the server stays on `127.0.0.1` or a private forwarded port.
 - Tailwind still comes from its CDN, so pages do not work fully offline (Three.js is vendored).
